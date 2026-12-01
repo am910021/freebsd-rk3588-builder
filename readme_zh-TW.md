@@ -468,7 +468,8 @@ package 後使用。只有 package 而沒有 payload 時，`rk3588-install`
 BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
 ```
 
-輸出目錄會同時收到磁碟映像與對應的 `*-ramboot.efi`、`*-ramboot.dtb`。
+RAM installer 會直接產出 `*-ramboot.efi` 和 `*-ramboot.dtb`。
+若需要磁碟安裝映像，請另外執行一次並指定 `RAMBOOT=NO`。
 請使用相同板型的產物。EFI 內含 live system 與離線安裝檔。
 開機時，`/usr/local`、套件資料庫與下載快取會複製到共用的 1 GiB tmpfs。
 在 RAM installer 內額外安裝的套件會在重開機後消失。

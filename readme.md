@@ -495,8 +495,9 @@ After building the release and Ports, opt in with `RAMBOOT=YES`:
 BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
 ```
 
-The output directory receives the disk image and matching `*-ramboot.efi`
-and `*-ramboot.dtb` files. Use the artifacts for the selected board. The
+The RAM installer build writes `*-ramboot.efi` and `*-ramboot.dtb` directly.
+For a disk installer image, run the command separately with `RAMBOOT=NO`.
+Use the EFI and DTB for the selected board. The
 EFI binary contains the live system and offline installation payload. At
 boot, it copies `/usr/local`, the package database, and the package cache to
 a shared 1 GiB tmpfs. Packages installed in the RAM installer are temporary.

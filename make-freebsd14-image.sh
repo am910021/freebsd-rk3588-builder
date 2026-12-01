@@ -191,18 +191,6 @@ add_board_package()
 # Output example: ESP_START=32768 ROOT_PARTITION=4 and md=""
 configure_image_layout()
 {
-	case "${ESP_SIZE_MIB}" in
-		''|*[!0-9]*) die "ESP size must be a whole number of MiB" ;;
-	esac
-	if [ "${INSTALLER}" = "YES" ]; then
-		[ "${ESP_SIZE_MIB}" -ge 4 ] ||
-		    die "installer live ESP must be at least 4 MiB to hold the EFI loader, DTB and boot entry"
-	else
-		[ "${ESP_SIZE_MIB}" -ge 16 ] ||
-		    die "non-installer ESP must be at least 16 MiB"
-	fi
-	[ "${ESP_SIZE_MIB}" -le 1024 ] ||
-	    die "ESP size must not exceed 1024 MiB"
 	# Full archives remain the installer payload; only the live root is reduced.
 for file in "${BASE_TXZ}" "${KERNEL_TXZ}"; do
 	[ -f "${file}" ] || die "missing input: ${file}"
@@ -215,15 +203,40 @@ fi
 	# Reject invalid labels, sizes and filesystem selections before changing state.
 [ -n "${ROOT_LABEL}" ] || die "ROOT_LABEL is not configured"
 [ -n "${IMAGE_HOSTNAME}" ] || die "IMAGE_HOSTNAME is not configured"
+case "${FIRMWARE_MIB}" in
+	16|32) ;;
+	*) die "firmware size must be 16 or 32 MiB" ;;
+esac
+case "${ZFS_POOL_NAME}" in
+	''|[!A-Za-z]*|*[!A-Za-z0-9_-]*)
+		die "invalid ZFS pool name: ${ZFS_POOL_NAME}"
+		;;
+esac
+
+md=
+root_mnt=
+root_stage=
+esp_mnt=
+AUTO_WORK=0
+
+[ "${RAMBOOT}" = "NO" ] || return 0
+	case "${ESP_SIZE_MIB}" in
+		''|*[!0-9]*) die "ESP size must be a whole number of MiB" ;;
+	esac
+	if [ "${INSTALLER}" = "YES" ]; then
+		[ "${ESP_SIZE_MIB}" -ge 4 ] ||
+		    die "installer live ESP must be at least 4 MiB to hold the EFI loader, DTB and boot entry"
+	else
+		[ "${ESP_SIZE_MIB}" -ge 16 ] ||
+		    die "non-installer ESP must be at least 16 MiB"
+	fi
+	[ "${ESP_SIZE_MIB}" -le 1024 ] ||
+	    die "ESP size must not exceed 1024 MiB"
 [ -n "${FREEBSD_DTB_ESP_PATH}" ] ||
     die "FREEBSD_DTB_ESP_PATH is not configured"
 case "${FREEBSD_DTB_ESP_PATH}" in
 	/*) ;;
 	*) die "FREEBSD_DTB_ESP_PATH must be absolute" ;;
-esac
-case "${FIRMWARE_MIB}" in
-	16|32) ;;
-	*) die "firmware size must be 16 or 32 MiB" ;;
 esac
 case "${SWAP_SIZE_MIB}" in
 	''|*[!0-9]*) die "swap size must be a non-negative integer" ;;
@@ -231,11 +244,6 @@ esac
 case "${ROOTFS_TYPE}" in
 	ufs|zfs) ;;
 	*) die "root filesystem must be ufs or zfs" ;;
-esac
-case "${ZFS_POOL_NAME}" in
-	''|[!A-Za-z]*|*[!A-Za-z0-9_-]*)
-		die "invalid ZFS pool name: ${ZFS_POOL_NAME}"
-		;;
 esac
 
 SECTORS_PER_MIB=2048
@@ -256,12 +264,6 @@ ROOT_PARTITION=3
 if [ "${SWAP_SIZE_MIB}" -gt 0 ]; then
 	ROOT_PARTITION=4
 fi
-
-md=
-root_mnt=
-root_stage=
-esp_mnt=
-AUTO_WORK=0
 }
 
 # Input: Ports output directories, PORT_ORIGINS and board hooks from configuration.
@@ -296,13 +298,9 @@ run_board_hook board_image_add_packages
 # Output example: $HOME/ready-to-delete/g98-image.abcd-<timestamp>-<pid>
 cleanup()
 {
-	if [ -n "${esp_mnt}" ]; then
-		umount "${esp_mnt}" >/dev/null 2>&1 || true
-	fi
-	if [ -n "${root_mnt}" ]; then
-		umount "${root_mnt}" >/dev/null 2>&1 || true
-	fi
 	if [ -n "${md}" ]; then
+		[ -z "${esp_mnt}" ] || umount "${esp_mnt}" >/dev/null 2>&1 || true
+		[ -z "${root_mnt}" ] || umount "${root_mnt}" >/dev/null 2>&1 || true
 		mdconfig -d -u "${md#md}" >/dev/null 2>&1 || true
 	fi
 	if [ "${AUTO_WORK}" = "1" ]; then
@@ -320,10 +318,8 @@ cleanup()
 validate_inputs_and_tools()
 {
 	# Verify every artifact selected for this board and image type.
-for file in "${pkg_package}" "${uboot_tools_pkg}" "${UBOOT_BIN}" \
-    "${UBOOT_UPDATE_BIN}" \
-    "${IDBLOADER}" "${UBOOT_ITB}" "${FREEBSD_DTB}" \
-    "${LOGO_BMP}"; do
+for file in "${pkg_package}" "${uboot_tools_pkg}" \
+    "${UBOOT_UPDATE_BIN}" "${FREEBSD_DTB}"; do
 	[ -f "${file}" ] || die "missing input: ${file}"
 done
 for file in ${board_registered_packages} ${board_nonregistered_packages}; do
@@ -333,7 +329,6 @@ if [ "${INSTALLER}" = "YES" ]; then
 	[ -f "${MANIFEST_SCRIPT}" ] ||
 	    die "missing installer input: ${MANIFEST_SCRIPT}"
 fi
-[ ! -e "${OUT}" ] || die "output already exists: ${OUT}"
 if [ "${RAMBOOT}" = "YES" ]; then
 	ramboot_out=${OUT%.img}-ramboot
 	for file in "${ramboot_out}.efi" "${ramboot_out}.dtb"; do
@@ -341,10 +336,19 @@ if [ "${RAMBOOT}" = "YES" ]; then
 	done
 	[ -d "${FREEBSD_OBJ}/tmp/usr/bin" ] ||
 	    die "RAMBOOT requires the arm64 buildworld tree; run ./build-freebsd-release.sh"
+	[ -n "${installer_pkg}" ] || die "RAMBOOT requires rk3588-installer in PORT_ORIGINS"
 	installer_version=$(pkg query -F "${installer_pkg}" '%v')
 	[ "$(pkg version -t "${installer_version}" 0.6.18)" != '<' ] ||
 	    die "RAMBOOT requires rk3588-installer 0.6.18 or newer; run ./build-ports.sh"
+	for cmd in awk find install make makefs mktemp pkg sha256 stat tar; do
+		command -v "${cmd}" >/dev/null 2>&1 || die "missing command: ${cmd}"
+	done
+	return 0
 fi
+[ ! -e "${OUT}" ] || die "output already exists: ${OUT}"
+for file in "${UBOOT_BIN}" "${IDBLOADER}" "${UBOOT_ITB}" "${LOGO_BMP}"; do
+	[ -f "${file}" ] || die "missing input: ${file}"
+done
 
 for cmd in awk cmp mdconfig gpart newfs newfs_msdos mount umount tar chflags \
     truncate dd mktemp sha256 fsck_msdosfs fsck_ufs pkg stat df; do
@@ -377,8 +381,11 @@ trap cleanup EXIT INT TERM
 
 mkdir -p "$(dirname "${OUT}")"
 root_mnt="${WORK}/root"
-esp_mnt="${WORK}/esp"
-mkdir -p "${root_mnt}" "${esp_mnt}"
+mkdir -p "${root_mnt}"
+if [ "${RAMBOOT}" = "NO" ]; then
+	esp_mnt="${WORK}/esp"
+	mkdir -p "${esp_mnt}"
+fi
 }
 
 # Input: output/layout/U-Boot globals and prepared WORK mount paths.
@@ -509,6 +516,10 @@ ESP_MIB=${INSTALL_TARGET_ESP_MIB}
 ROOT_LABEL=${INSTALL_TARGET_ROOT_LABEL}
 ZFS_POOL_NAME=${INSTALL_TARGET_ZFS_POOL_NAME}
 EOF
+	for required_file in rc.conf.base loader.conf.base; do
+		[ -s "${payload}/${required_file}" ] ||
+		    die "installer payload is missing ${required_file}"
+	done
 fi
 }
 
@@ -554,20 +565,22 @@ mount_installer_root()
 # Output example: <root_mnt>/boot/loader.conf
 write_system_configuration()
 {
-	# Write filesystem mounts from generated GPT UUIDs.
-if [ "${ROOTFS_TYPE}" = "ufs" ]; then
-	printf '/dev/gptid/%s\t/\t\tufs\trw,noatime\t\t1 1\n' \
-	    "${root_uuid}" > "${root_mnt}/etc/fstab"
+	# RAM boot mounts a preloaded UFS provider without GPT metadata.
+if [ "${RAMBOOT}" = "YES" ]; then
+	printf '/dev/md0\t/\tufs\trw,noatime\t1 1\n' > "${root_mnt}/etc/fstab"
 else
-	: > "${root_mnt}/etc/fstab"
-fi
-cat >> "${root_mnt}/etc/fstab" <<EOF
-/dev/gptid/${esp_uuid}	/boot/efi	msdosfs	rw,noatime,noauto	0 0
-EOF
-if [ "${SWAP_SIZE_MIB}" -gt 0 ]; then
-	cat >> "${root_mnt}/etc/fstab" <<EOF
-/dev/gptid/${swap_uuid}	none		swap	sw			0 0
-EOF
+	if [ "${ROOTFS_TYPE}" = "ufs" ]; then
+		printf '/dev/gptid/%s\t/\t\tufs\trw,noatime\t\t1 1\n' \
+		    "${root_uuid}" > "${root_mnt}/etc/fstab"
+	else
+		: > "${root_mnt}/etc/fstab"
+	fi
+	printf '/dev/gptid/%s\t/boot/efi\tmsdosfs\trw,noatime,noauto\t0 0\n' \
+	    "${esp_uuid}" >> "${root_mnt}/etc/fstab"
+	if [ "${SWAP_SIZE_MIB}" -gt 0 ]; then
+		printf '/dev/gptid/%s\tnone\t\tswap\tsw\t\t\t0 0\n' \
+		    "${swap_uuid}" >> "${root_mnt}/etc/fstab"
+	fi
 fi
 cat >> "${root_mnt}/etc/fstab" <<'EOF'
 md				/tmp		mfs	rw,noatime,-s256m	0 0
@@ -578,7 +591,6 @@ EOF
 cat > "${root_mnt}/etc/rc.conf" <<EOF
 hostname="${IMAGE_HOSTNAME}"
 sshd_enable="YES"
-growfs_enable="YES"
 powerd_enable="YES"
 ntpd_enable="YES"
 ntpd_sync_on_start="YES"
@@ -595,11 +607,14 @@ if [ -n "${DEVMATCH_BLOCKLIST:-}" ]; then
 	echo "devmatch_blocklist=\"${DEVMATCH_BLOCKLIST}\"" >> \
 	    "${root_mnt}/etc/rc.conf"
 fi
-if [ "${SWAP_SIZE_MIB}" -eq 0 ]; then
-	echo 'growfs_swap_size="0"' >> "${root_mnt}/etc/rc.conf"
-fi
-if [ "${ROOTFS_TYPE}" = "zfs" ]; then
-	echo 'zfs_enable="YES"' >> "${root_mnt}/etc/rc.conf"
+if [ "${RAMBOOT}" = "NO" ]; then
+	echo 'growfs_enable="YES"' >> "${root_mnt}/etc/rc.conf"
+	if [ "${SWAP_SIZE_MIB}" -eq 0 ]; then
+		echo 'growfs_swap_size="0"' >> "${root_mnt}/etc/rc.conf"
+	fi
+	if [ "${ROOTFS_TYPE}" = "zfs" ]; then
+		echo 'zfs_enable="YES"' >> "${root_mnt}/etc/rc.conf"
+	fi
 fi
 
 cat > "${root_mnt}/boot/loader.conf" <<'EOF'
@@ -614,7 +629,12 @@ hw.rk3588.efi_fdt_highmem="1"
 kern.msgbuf_show_timestamp="2"
 kern.msgbufsize="1048576"
 EOF
-if [ "${ROOTFS_TYPE}" = "ufs" ]; then
+if [ "${RAMBOOT}" = "YES" ]; then
+	cat >> "${root_mnt}/boot/loader.conf" <<'EOF'
+vfs.root.mountfrom="ufs:/dev/md0"
+vfs.root.mountfrom.options="rw"
+EOF
+elif [ "${ROOTFS_TYPE}" = "ufs" ]; then
 	cat >> "${root_mnt}/boot/loader.conf" <<EOF
 vfs.root.mountfrom="ufs:/dev/gptid/${root_uuid}"
 EOF
@@ -692,25 +712,12 @@ build_ramboot()
 (
 	set -o pipefail
 	echo "== Building FreeBSD RAM installer =="
-	live="${WORK}/ramboot-live"
 	loader_root="${WORK}/ramboot-loader"
 	loader_obj="${WORK}/ramboot-obj"
-	mkdir -p "${live}" "${loader_root}" "${loader_obj}"
-	(cd "${root_mnt}" && tar -cpf - .) | (cd "${live}" && tar -xpf -)
-
-	# The live copy carries its packages and release sets into the RAM root.
-	printf '/dev/md0\t/\tufs\trw,noatime\t1 1\n' > "${live}/etc/fstab"
-	awk '$3 == "mfs"' "${root_mnt}/etc/fstab" >> "${live}/etc/fstab"
-	sed -i '' '/^growfs_enable=/d; /^zfs_enable=/d' "${live}/etc/rc.conf"
+	mkdir -p "${loader_root}" "${loader_obj}"
 	install -m 0555 "${BUILDER_ROOT}/lib/ramboot-pkg-tmpfs.sh" \
-	    "${live}/etc/rc.d/ramboot_pkg_tmpfs"
-	sed -i '' '/^vfs\.root\.mountfrom=/d' "${live}/boot/loader.conf"
-	cat >> "${live}/boot/loader.conf" <<'EOF'
-vfs.root.mountfrom="ufs:/dev/md0"
-vfs.root.mountfrom.options="rw"
-EOF
-
-	cp -Rp "${live}/boot" "${loader_root}/boot"
+	    "${root_mnt}/etc/rc.d/ramboot_pkg_tmpfs"
+	cp -Rp "${root_mnt}/boot" "${loader_root}/boot"
 	cat >> "${loader_root}/boot/loader.conf" <<'EOF'
 mfsroot_load="YES"
 mfsroot_type="mfs_root"
@@ -734,7 +741,7 @@ EOF
 	fi
 
 	makefs -t ffs -o version=2,minfree=0 -b 64m -R 1m \
-	    "${loader_root}/live.ufs" "${live}"
+	    "${loader_root}/live.ufs" "${root_mnt}"
 	makefs -t ffs -o version=2,minfree=0 -R 1m \
 	    "${WORK}/ramboot.ufs" "${loader_root}"
 	loader_bytes=$(stat -f %z "${WORK}/ramboot.ufs")
@@ -759,12 +766,6 @@ EOF
 # Output example: /dev/md0p3 contains the completed root filesystem
 finalize_root_filesystem()
 {
-	if [ "${INSTALLER}" = "YES" ]; then
-		for required_file in rc.conf.base loader.conf.base; do
-			[ -s "${root_mnt}/usr/local/share/rk3588-installer/${required_file}" ] ||
-			    die "installer payload is missing ${required_file}"
-		done
-	fi
 	# Flush staged files before unmounting or converting the root tree.
 sync
 if [ "${ROOTFS_TYPE}" = "ufs" ]; then
@@ -952,7 +953,7 @@ ls -lh "${OUT}" "${OUT}.sha256" "${OUT}.build-info.txt"
 
 # Input: optional environment configuration and zero, three or four CLI arguments.
 # Input example: BOARD=g98 INSTALLER=YES ./make-freebsd14-image.sh
-# Output: creates and verifies a complete RK3588 FreeBSD disk image and metadata.
+# Output: creates RAM boot EFI/DTB or a verified disk image and metadata.
 # Output example: output/14.3-p16/g98-freebsd14.3-p16-installer-...img
 main()
 {
@@ -962,6 +963,16 @@ main()
 	discover_packages
 	validate_inputs_and_tools
 	prepare_workspace
+	if [ "${RAMBOOT}" = "YES" ]; then
+		install_root_filesystem
+		stage_installer_payload
+		write_system_configuration
+		build_ramboot
+		mv "${WORK}/ramboot.dtb" "${ramboot_out}.dtb"
+		mv "${WORK}/ramboot.efi" "${ramboot_out}.efi"
+		ls -lh "${ramboot_out}.efi" "${ramboot_out}.dtb"
+		return 0
+	fi
 	if [ "${INSTALLER}" = "YES" ] && [ "${ROOTFS_TYPE}" = "ufs" ]; then
 		install_root_filesystem
 		stage_installer_payload
@@ -975,18 +986,10 @@ main()
 	fi
 	write_system_configuration
 	write_root_provenance
-	if [ "${RAMBOOT}" = "YES" ]; then
-		build_ramboot
-	fi
 	finalize_root_filesystem
 	install_esp
 	verify_image
 	write_image_metadata
-	if [ "${RAMBOOT}" = "YES" ]; then
-		mv "${WORK}/ramboot.dtb" "${ramboot_out}.dtb"
-		mv "${WORK}/ramboot.efi" "${ramboot_out}.efi"
-		ls -lh "${ramboot_out}.efi" "${ramboot_out}.dtb"
-	fi
 	report_outputs
 }
 
