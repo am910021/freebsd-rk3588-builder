@@ -487,6 +487,36 @@ An image with only `INSTALLER=YES` becomes usable after installing the
 payload, so `rk3588-install` reports the missing payload and refuses to
 install.
 
+### RAM installer over TFTP
+
+After building the release and Ports, opt in with `RAMBOOT=YES`:
+
+```sh
+BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
+```
+
+The output directory receives the disk image and matching `*-ramboot.efi`
+and `*-ramboot.dtb` files. Use the artifacts for the selected board. The
+EFI binary contains the live system and offline installation payload.
+RAM boot requires the arm64 buildworld tree and rk3588-installer 0.6.18
+or newer. If you configure `UBOOT_FDT_OVERLAYS`, install `fdtoverlay`
+on the build host to merge them into the RAM boot DTB.
+
+Put the EFI and DTB on a TFTP server. From U-Boot CLI, use the board's
+working Ethernet interface and replace the server address and filenames:
+
+```text
+setenv autoload no
+dhcp
+setenv serverip 192.0.2.10
+if tftpboot 0x12000000 board-installer-ramboot.dtb; then if tftpboot 0x40000000 board-installer-ramboot.efi; then bootefi 0x40000000:${filesize} 0x12000000; fi; fi
+```
+
+The installer starts from a writable `/dev/md0` and uses its bundled
+installation files after boot.
+
+### Disk layout
+
 The image builder and `rk3588-install` generate new GPT partition GUIDs and
 use `/dev/gptid/<GUID>` for UFS root, ESP, and swap references. Filesystem and
 GPT labels remain descriptive only, so duplicate labels cannot redirect boot.

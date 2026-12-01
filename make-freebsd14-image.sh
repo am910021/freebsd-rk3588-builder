@@ -26,6 +26,7 @@ STAMP=${STAMP:-$(date +%Y%m%d-%H%M%S)}
 LOGO_BMP=${LOGO_BMP:-${IMAGE_LOGO_BMP}}
 ROOTFS_TYPE=${ROOTFS_TYPE:-ufs}
 INSTALLER=${INSTALLER:-NO}
+RAMBOOT=${RAMBOOT:-NO}
 INSTALL_TARGET_ROOT_LABEL=${ROOT_LABEL}
 INSTALL_TARGET_ZFS_POOL_NAME=${ZFS_POOL_NAME}
 INSTALL_TARGET_ESP_MIB=${ESP_SIZE_MIB}
@@ -53,6 +54,11 @@ esac
 if [ "${INSTALLER}" = "YES" ]; then
 	echo "== INSTALLER=YES: installer payload enabled =="
 fi
+case "${RAMBOOT}" in
+YES) [ "${INSTALLER}" = "YES" ] || die "RAMBOOT=YES requires INSTALLER=YES" ;;
+NO) ;;
+*) die "RAMBOOT must be YES or NO" ;;
+esac
 OUT=${OUT:-${IMAGE_OUTPUT_DIR}/${BOARD}-freebsd${FREEBSD_OBJ_VERSION}${ROOTFS_SUFFIX}-uboot${UBOOT_VERSION}-${FIRMWARE_MIB}m-${STAMP}.img}
 WORK=${WORK:-}
 BOARD_PACKAGE_OVERRIDE=
@@ -328,6 +334,17 @@ if [ "${INSTALLER}" = "YES" ]; then
 	    die "missing installer input: ${MANIFEST_SCRIPT}"
 fi
 [ ! -e "${OUT}" ] || die "output already exists: ${OUT}"
+if [ "${RAMBOOT}" = "YES" ]; then
+	ramboot_out=${OUT%.img}-ramboot
+	for file in "${ramboot_out}.efi" "${ramboot_out}.dtb"; do
+		[ ! -e "${file}" ] || die "output already exists: ${file}"
+	done
+	[ -d "${FREEBSD_OBJ}/tmp/usr/bin" ] ||
+	    die "RAMBOOT requires the arm64 buildworld tree; run ./build-freebsd-release.sh"
+	installer_version=$(pkg query -F "${installer_pkg}" '%v')
+	[ "$(pkg version -t "${installer_version}" 0.6.18)" != '<' ] ||
+	    die "RAMBOOT requires rk3588-installer 0.6.18 or newer; run ./build-ports.sh"
+fi
 
 for cmd in awk cmp mdconfig gpart newfs newfs_msdos mount umount tar chflags \
     truncate dd mktemp sha256 fsck_msdosfs fsck_ufs pkg stat df; do
@@ -667,6 +684,73 @@ if [ -n "${swap_uuid}" ]; then
 fi
 }
 
+# Input: configured live root, selected DTB and an existing arm64 buildworld.
+# Input example: RAMBOOT=YES root_mnt=<WORK>/root-mounted.
+# Output: stages a self-contained EFI loader and a matching DTB in WORK.
+# Output example: <WORK>/ramboot.efi and <WORK>/ramboot.dtb.
+build_ramboot()
+(
+	set -o pipefail
+	echo "== Building FreeBSD RAM installer =="
+	live="${WORK}/ramboot-live"
+	loader_root="${WORK}/ramboot-loader"
+	loader_obj="${WORK}/ramboot-obj"
+	mkdir -p "${live}" "${loader_root}" "${loader_obj}"
+	(cd "${root_mnt}" && tar -cpf - .) | (cd "${live}" && tar -xpf -)
+
+	# The live copy carries its packages and release sets into the RAM root.
+	printf '/dev/md0\t/\tufs\trw,noatime\t1 1\n' > "${live}/etc/fstab"
+	awk '$3 == "mfs"' "${root_mnt}/etc/fstab" >> "${live}/etc/fstab"
+	sed -i '' '/^growfs_enable=/d; /^zfs_enable=/d' "${live}/etc/rc.conf"
+	sed -i '' '/^vfs\.root\.mountfrom=/d' "${live}/boot/loader.conf"
+	cat >> "${live}/boot/loader.conf" <<'EOF'
+vfs.root.mountfrom="ufs:/dev/md0"
+vfs.root.mountfrom.options="rw"
+EOF
+
+	cp -Rp "${live}/boot" "${loader_root}/boot"
+	cat >> "${loader_root}/boot/loader.conf" <<'EOF'
+mfsroot_load="YES"
+mfsroot_type="mfs_root"
+mfsroot_name="/live.ufs"
+EOF
+	if [ -n "${UBOOT_FDT_OVERLAYS}" ]; then
+		command -v fdtoverlay >/dev/null 2>&1 ||
+		    die "RAMBOOT with UBOOT_FDT_OVERLAYS requires fdtoverlay"
+		set --
+		for overlay in ${UBOOT_FDT_OVERLAYS}; do
+			case "${overlay}" in
+			*/*|*..*) die "invalid overlay name: ${overlay}" ;;
+			*.dtbo) ;;
+			*) die "overlay name must end in .dtbo: ${overlay}" ;;
+			esac
+			set -- "$@" "${root_mnt}/boot/dtb/overlays/${overlay}"
+		done
+		fdtoverlay -i "${FREEBSD_DTB}" -o "${WORK}/ramboot.dtb" "$@"
+	else
+		cp "${FREEBSD_DTB}" "${WORK}/ramboot.dtb"
+	fi
+
+	makefs -t ffs -o version=2,minfree=0 -b 64m -R 1m \
+	    "${loader_root}/live.ufs" "${live}"
+	makefs -t ffs -o version=2,minfree=0 -R 1m \
+	    "${WORK}/ramboot.ufs" "${loader_root}"
+	loader_bytes=$(stat -f %z "${WORK}/ramboot.ufs")
+	live_bytes=$(stat -f %z "${loader_root}/live.ufs")
+	# Reserve room for the kernel, modules and metadata beyond the RAM root.
+	staging_mib=$(( (live_bytes + 1048575) / 1048576 + 128 ))
+	env SB="${BUILDER_ROOT}" SB_OBJROOT="${FREEBSD_OBJ_ROOT}/" \
+	    MAKEOBJDIRPREFIX="${loader_obj}" \
+	    BUILDENV_SHELL="make -C stand -j${JOBS} MD_IMAGE_SIZE=${loader_bytes} EFI_STAGING_SIZE=${staging_mib} MK_LOADER_LUA=yes MK_LOADER_4TH=no all" \
+	    make -C "${FREEBSD_SRC_DIR}" TARGET=arm64 TARGET_ARCH=aarch64 \
+	    SRCCONF=/dev/null __MAKE_CONF=/dev/null buildenv
+	loader=$(find "${loader_obj}" -path '*/stand/efi/loader_lua/loader_lua.efi' -type f -print)
+	[ -f "${loader}" ] || die "RAMBOOT EFI loader was not built"
+	cp "${loader}" "${WORK}/ramboot.efi"
+	sh "${FREEBSD_SRC_DIR}/sys/tools/embed_mfs.sh" \
+	    "${WORK}/ramboot.efi" "${WORK}/ramboot.ufs"
+)
+
 # Input: ROOTFS_TYPE, root_mnt, md and calculated root partition sizing.
 # Input example: ROOTFS_TYPE=zfs ROOT_SIZE_MIB=2048 ZFS_POOL_NAME=nanopc_t6
 # Output: flushes UFS or creates and writes the final ZFS root partition image.
@@ -889,10 +973,18 @@ main()
 	fi
 	write_system_configuration
 	write_root_provenance
+	if [ "${RAMBOOT}" = "YES" ]; then
+		build_ramboot
+	fi
 	finalize_root_filesystem
 	install_esp
 	verify_image
 	write_image_metadata
+	if [ "${RAMBOOT}" = "YES" ]; then
+		mv "${WORK}/ramboot.dtb" "${ramboot_out}.dtb"
+		mv "${WORK}/ramboot.efi" "${ramboot_out}.efi"
+		ls -lh "${ramboot_out}.efi" "${ramboot_out}.dtb"
+	fi
 	report_outputs
 }
 
