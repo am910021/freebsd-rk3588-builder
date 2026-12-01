@@ -497,7 +497,9 @@ BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
 
 The output directory receives the disk image and matching `*-ramboot.efi`
 and `*-ramboot.dtb` files. Use the artifacts for the selected board. The
-EFI binary contains the live system and offline installation payload.
+EFI binary contains the live system and offline installation payload. At
+boot, it copies `/usr/local`, the package database, and the package cache to
+a shared 1 GiB tmpfs. Packages installed in the RAM installer are temporary.
 RAM boot requires the arm64 buildworld tree and rk3588-installer 0.6.18
 or newer. If you configure `UBOOT_FDT_OVERLAYS`, install `fdtoverlay`
 on the build host to merge them into the RAM boot DTB.

@@ -702,6 +702,8 @@ build_ramboot()
 	printf '/dev/md0\t/\tufs\trw,noatime\t1 1\n' > "${live}/etc/fstab"
 	awk '$3 == "mfs"' "${root_mnt}/etc/fstab" >> "${live}/etc/fstab"
 	sed -i '' '/^growfs_enable=/d; /^zfs_enable=/d' "${live}/etc/rc.conf"
+	install -m 0555 "${BUILDER_ROOT}/lib/ramboot-pkg-tmpfs.sh" \
+	    "${live}/etc/rc.d/ramboot_pkg_tmpfs"
 	sed -i '' '/^vfs\.root\.mountfrom=/d' "${live}/boot/loader.conf"
 	cat >> "${live}/boot/loader.conf" <<'EOF'
 vfs.root.mountfrom="ufs:/dev/md0"

@@ -470,6 +470,8 @@ BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
 
 輸出目錄會同時收到磁碟映像與對應的 `*-ramboot.efi`、`*-ramboot.dtb`。
 請使用相同板型的產物。EFI 內含 live system 與離線安裝檔。
+開機時，`/usr/local`、套件資料庫與下載快取會複製到共用的 1 GiB tmpfs。
+在 RAM installer 內額外安裝的套件會在重開機後消失。
 建置需要 arm64 buildworld 物件目錄，以及 rk3588-installer 0.6.18
 以上。若設定了 `UBOOT_FDT_OVERLAYS`，建置主機需有 `fdtoverlay`，
 用來將 overlays 套入 RAM boot DTB。
