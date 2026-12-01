@@ -748,9 +748,13 @@ EOF
 	live_bytes=$(stat -f %z "${loader_root}/live.ufs")
 	# Reserve room for the kernel, modules and metadata beyond the RAM root.
 	staging_mib=$(( (live_bytes + 1048575) / 1048576 + 128 ))
+	# Build the shared libraries first, then reserve the image in Lua EFI only.
+	loader_make="make -C stand/efi/loader_lua MK_FORTH=no MK_LOADER_LUA=yes"
 	env SB="${BUILDER_ROOT}" SB_OBJROOT="${FREEBSD_OBJ_ROOT}/" \
 	    MAKEOBJDIRPREFIX="${loader_obj}" \
-	    BUILDENV_SHELL="make -C stand -j${JOBS} MD_IMAGE_SIZE=${loader_bytes} EFI_STAGING_SIZE=${staging_mib} MK_LOADER_LUA=yes MK_LOADER_4TH=no all" \
+	    BUILDENV_SHELL="make -C stand -j${JOBS} MK_FORTH=no MK_LOADER_LUA=yes all &&
+	    ${loader_make} clean &&
+	    ${loader_make} -j${JOBS} MD_IMAGE_SIZE=${loader_bytes} EFI_STAGING_SIZE=${staging_mib} all" \
 	    make -C "${FREEBSD_SRC_DIR}" TARGET=arm64 TARGET_ARCH=aarch64 \
 	    SRCCONF=/dev/null __MAKE_CONF=/dev/null buildenv
 	loader=$(find "${loader_obj}" -path '*/stand/efi/loader_lua/loader_lua.efi' -type f -print)
