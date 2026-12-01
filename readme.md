@@ -528,6 +528,18 @@ The example requires U-Boot `unzip` and allows an uncompressed EFI up to
 The installer starts from a writable `/dev/md0` and uses its bundled
 installation files after boot.
 
+For the experimental single-file EFI, add `RAMBOOT_SELF_EXTRACT=YES`
+and build against the FreeBSD `work/ramboot-self-extract` source branch.
+After configuring the network in U-Boot, load and boot the single file:
+
+```text
+if tftpboot ${loadaddr} ramboot.efi; then bootefi ${loadaddr}:${filesize}; fi
+```
+
+The loader decompresses the UFS in memory and gives the board DTB to the
+U-Boot EFI Device Tree Fixup Protocol. The TFTP name in the example assumes
+the generated artifact has been renamed to `ramboot.efi`.
+
 ### Disk layout
 
 The image builder and `rk3588-install` generate new GPT partition GUIDs and

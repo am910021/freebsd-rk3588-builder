@@ -498,6 +498,17 @@ fi
 
 Installer 從可讀寫的 `/dev/md0` 啟動，之後使用映像內的安裝檔。
 
+若要建置實驗性的單檔 EFI，加上 `RAMBOOT_SELF_EXTRACT=YES`，並使用
+FreeBSD 的 `work/ramboot-self-extract` 原始碼分支。設好 U-Boot 網路後，
+可下載並啟動單一檔案：
+
+```text
+if tftpboot ${loadaddr} ramboot.efi; then bootefi ${loadaddr}:${filesize}; fi
+```
+
+Loader 會在 RAM 解開 UFS，並透過 U-Boot 的 EFI Device Tree Fixup Protocol
+處理板級 DTB。範例假設 TFTP 伺服器上的產物已命名為 `ramboot.efi`。
+
 ### 磁碟配置
 
 image builder 與 `rk3588-install` 會產生新的 GPT partition GUID，並以
