@@ -468,7 +468,7 @@ package 後使用。只有 package 而沒有 payload 時，`rk3588-install`
 BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
 ```
 
-RAM installer 會直接產出 `*-ramboot.efi` 和 `*-ramboot.dtb`。
+RAM installer 會直接產出 `*-ramboot.efi.gz` 和 `*-ramboot.dtb`。
 若需要磁碟安裝映像，請另外執行一次並指定 `RAMBOOT=NO`。
 請使用相同板型的產物。EFI 內含 live system 與離線安裝檔。
 開機時，`/usr/local`、套件資料庫與下載快取會複製到共用的 1 GiB tmpfs。
@@ -477,15 +477,24 @@ RAM installer 會直接產出 `*-ramboot.efi` 和 `*-ramboot.dtb`。
 以上。若設定了 `UBOOT_FDT_OVERLAYS`，建置主機需有 `fdtoverlay`，
 用來將 overlays 套入 RAM boot DTB。
 
-把 EFI 與 DTB 放到 TFTP 伺服器。從 U-Boot CLI 使用已可連線的網卡，
+把壓縮後的 EFI 與 DTB 放到 TFTP 伺服器。從 G98 的 U-Boot CLI 使用已可連線的網卡，
 並替換下列伺服器位址與檔名：
 
 ```text
 setenv autoload no
 dhcp
 setenv serverip 192.0.2.10
-if tftpboot 0x12000000 board-installer-ramboot.dtb; then if tftpboot 0x40000000 board-installer-ramboot.efi; then bootefi 0x40000000:${filesize} 0x12000000; fi; fi
+if tftpboot 0x12000000 board-installer-ramboot.dtb; then
+    if tftpboot 0x80000000 board-installer-ramboot.efi.gz; then
+        if unzip 0x80000000 0x40000000 0x40000000; then
+            bootefi 0x40000000:${filesize} 0x12000000
+        fi
+    fi
+fi
 ```
+
+此範例需要 U-Boot 的 `unzip`，可解壓最多 1 GiB 的 EFI。
+壓縮來源與解壓目的位址範圍需分開，`unzip` 會把解壓後的大小寫入 `${filesize}` 供 `bootefi` 使用。
 
 Installer 從可讀寫的 `/dev/md0` 啟動，之後使用映像內的安裝檔。
 

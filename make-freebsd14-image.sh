@@ -331,7 +331,7 @@ if [ "${INSTALLER}" = "YES" ]; then
 fi
 if [ "${RAMBOOT}" = "YES" ]; then
 	ramboot_out=${OUT%.img}-ramboot
-	for file in "${ramboot_out}.efi" "${ramboot_out}.dtb"; do
+	for file in "${ramboot_out}.efi.gz" "${ramboot_out}.dtb"; do
 		[ ! -e "${file}" ] || die "output already exists: ${file}"
 	done
 	[ -d "${FREEBSD_OBJ}/tmp/usr/bin" ] ||
@@ -340,7 +340,7 @@ if [ "${RAMBOOT}" = "YES" ]; then
 	installer_version=$(pkg query -F "${installer_pkg}" '%v')
 	[ "$(pkg version -t "${installer_version}" 0.6.18)" != '<' ] ||
 	    die "RAMBOOT requires rk3588-installer 0.6.18 or newer; run ./build-ports.sh"
-	for cmd in awk find install make makefs mktemp pkg sha256 stat tar; do
+	for cmd in awk find gzip install make makefs mktemp pkg sha256 stat tar; do
 		command -v "${cmd}" >/dev/null 2>&1 || die "missing command: ${cmd}"
 	done
 	return 0
@@ -707,7 +707,7 @@ fi
 # Input: configured live root, selected DTB and an existing arm64 buildworld.
 # Input example: RAMBOOT=YES root_mnt=<WORK>/root-mounted.
 # Output: stages a self-contained EFI loader and a matching DTB in WORK.
-# Output example: <WORK>/ramboot.efi and <WORK>/ramboot.dtb.
+# Output example: <WORK>/ramboot.efi.gz and <WORK>/ramboot.dtb.
 build_ramboot()
 (
 	set -o pipefail
@@ -762,6 +762,7 @@ EOF
 	cp "${loader}" "${WORK}/ramboot.efi"
 	sh "${FREEBSD_SRC_DIR}/sys/tools/embed_mfs.sh" \
 	    "${WORK}/ramboot.efi" "${WORK}/ramboot.ufs"
+	gzip -n -1c "${WORK}/ramboot.efi" > "${WORK}/ramboot.efi.gz"
 )
 
 # Input: ROOTFS_TYPE, root_mnt, md and calculated root partition sizing.
@@ -973,8 +974,8 @@ main()
 		write_system_configuration
 		build_ramboot
 		mv "${WORK}/ramboot.dtb" "${ramboot_out}.dtb"
-		mv "${WORK}/ramboot.efi" "${ramboot_out}.efi"
-		ls -lh "${ramboot_out}.efi" "${ramboot_out}.dtb"
+		mv "${WORK}/ramboot.efi.gz" "${ramboot_out}.efi.gz"
+		ls -lh "${ramboot_out}.efi.gz" "${ramboot_out}.dtb"
 		return 0
 	fi
 	if [ "${INSTALLER}" = "YES" ] && [ "${ROOTFS_TYPE}" = "ufs" ]; then

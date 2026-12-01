@@ -495,7 +495,7 @@ After building the release and Ports, opt in with `RAMBOOT=YES`:
 BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
 ```
 
-The RAM installer build writes `*-ramboot.efi` and `*-ramboot.dtb` directly.
+The RAM installer build writes `*-ramboot.efi.gz` and `*-ramboot.dtb` directly.
 For a disk installer image, run the command separately with `RAMBOOT=NO`.
 Use the EFI and DTB for the selected board. The
 EFI binary contains the live system and offline installation payload. At
@@ -505,15 +505,25 @@ RAM boot requires the arm64 buildworld tree and rk3588-installer 0.6.18
 or newer. If you configure `UBOOT_FDT_OVERLAYS`, install `fdtoverlay`
 on the build host to merge them into the RAM boot DTB.
 
-Put the EFI and DTB on a TFTP server. From U-Boot CLI, use the board's
+Put the compressed EFI and DTB on a TFTP server. From U-Boot CLI on G98, use the
 working Ethernet interface and replace the server address and filenames:
 
 ```text
 setenv autoload no
 dhcp
 setenv serverip 192.0.2.10
-if tftpboot 0x12000000 board-installer-ramboot.dtb; then if tftpboot 0x40000000 board-installer-ramboot.efi; then bootefi 0x40000000:${filesize} 0x12000000; fi; fi
+if tftpboot 0x12000000 board-installer-ramboot.dtb; then
+    if tftpboot 0x80000000 board-installer-ramboot.efi.gz; then
+        if unzip 0x80000000 0x40000000 0x40000000; then
+            bootefi 0x40000000:${filesize} 0x12000000
+        fi
+    fi
+fi
 ```
+
+The example requires U-Boot `unzip` and allows an uncompressed EFI up to
+1 GiB. Keep the compressed source and decompression destination separate.
+`unzip` sets `${filesize}` to the uncompressed size for `bootefi`.
 
 The installer starts from a writable `/dev/md0` and uses its bundled
 installation files after boot.
