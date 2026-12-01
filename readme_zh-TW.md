@@ -498,16 +498,7 @@ fi
 
 Installer 從可讀寫的 `/dev/md0` 啟動，之後使用映像內的安裝檔。
 
-若要建置實驗性的單檔 EFI，加上 `RAMBOOT_SELF_EXTRACT=YES`，並使用
-FreeBSD 的 `work/ramboot-self-extract` 原始碼分支。設好 U-Boot 網路後，
-可下載並啟動單一檔案：
-
-```text
-if tftpboot ${loadaddr} ramboot.efi; then bootefi ${loadaddr}:${filesize}; fi
-```
-
-Loader 會在 RAM 解開 UFS，並透過 U-Boot 的 EFI Device Tree Fixup Protocol
-處理板級 DTB。範例假設 TFTP 伺服器上的產物已命名為 `ramboot.efi`。
+實驗性單檔 EFI 的操作方式請見[透過 TFTP 啟動單檔 RAM installer](#透過-tftp-啟動單檔-ram-installer)。
 
 ### 磁碟配置
 
@@ -632,3 +623,56 @@ eMMC，在沒有已驗證的備援開機來源前不可停用 SPI。NanoPC 的 e
 自行停用、SD 回退、重新啟用也已於 2026-09-17 使用 U-Boot CLI 通過驗證；
 指令、回退證據與備份資訊記錄於工作目錄的
 `feature/rk3588-uboot-manual-spi-install-and-removal.md`。
+
+## 透過 TFTP 啟動單檔 RAM installer
+
+G98 的實驗版將壓縮的 FreeBSD installer 與板級 DTB 放進一個 ARM64 EFI 檔案。
+U-Boot 需要可用的 TFTP 與 EFI Device Tree Fixup Protocol。開機時，loader 會自行配置
+解壓所需的記憶體，並套用板級 DTB。
+
+### 建置並放置 EFI
+
+Builder 與 FreeBSD 原始碼都使用 `work/ramboot-self-extract` 分支。
+準備好 release archives 和 Ports 套件後，在 builder 目錄執行下列指令。
+
+```sh
+BOARD=g98 INSTALLER=YES RAMBOOT=YES RAMBOOT_SELF_EXTRACT=YES ./make-freebsd14-image.sh
+```
+
+將對應板型的 `*-ramboot.efi` 複製到 TFTP 伺服器的根目錄，命名為
+`ramboot.efi`。這個流程只需要提供這一個 installer 檔案。
+
+### 設定 U-Boot 網路
+
+重啟 G98，在開機選單選 **U-Boot CLI**。下列範例用的是實測接線的 `eth1`。
+請依實際接線選擇介面，並替換範例的 IP 位址。
+
+使用 DHCP 時，先關閉自動下載。取得租約後再設定 TFTP 伺服器位址。
+
+```text
+setenv ethact eth1
+setenv autoload no
+setenv autostart no
+if dhcp; then setenv serverip 192.0.2.10; fi
+```
+
+若使用和伺服器同一子網的固定 IP，可直接設定各位址。
+
+```text
+setenv ethact eth1
+setenv autostart no
+setenv ipaddr 192.0.2.20
+setenv netmask 255.255.255.0
+setenv serverip 192.0.2.10
+```
+
+### 啟動 installer
+
+```text
+if tftpboot ${loadaddr} ramboot.efi; then bootefi ${loadaddr}:${filesize}; fi
+```
+
+`${loadaddr}` 由 U-Boot 提供，TFTP 會將 EFI 檔案大小寫入 `${filesize}`。
+G98 實測時，loader 顯示 `RAM boot: decompressed UFS and installed board DTB`，
+再由 `/dev/md0` 啟動 FreeBSD。接著會出現 **Install**、**Shell** 和
+**Live System** 選單。這些指令只啟動這一次的 RAM installer。

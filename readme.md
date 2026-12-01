@@ -528,17 +528,7 @@ The example requires U-Boot `unzip` and allows an uncompressed EFI up to
 The installer starts from a writable `/dev/md0` and uses its bundled
 installation files after boot.
 
-For the experimental single-file EFI, add `RAMBOOT_SELF_EXTRACT=YES`
-and build against the FreeBSD `work/ramboot-self-extract` source branch.
-After configuring the network in U-Boot, load and boot the single file:
-
-```text
-if tftpboot ${loadaddr} ramboot.efi; then bootefi ${loadaddr}:${filesize}; fi
-```
-
-The loader decompresses the UFS in memory and gives the board DTB to the
-U-Boot EFI Device Tree Fixup Protocol. The TFTP name in the example assumes
-the generated artifact has been renamed to `ramboot.efi`.
+For the experimental single-file EFI, see [Single-file RAM installer over TFTP](#single-file-ram-installer-over-tftp).
 
 ### Disk layout
 
@@ -670,3 +660,62 @@ boot source (its eMMC is unpopulated). NanoPC eMMC self-disable, SD fallback,
 and re-enable also passed U-Boot CLI testing on 2026-09-17. The commands,
 fallback evidence, and backups are recorded in
 `feature/rk3588-uboot-manual-spi-install-and-removal.md` in the project log.
+
+## Single-file RAM installer over TFTP
+
+The experimental G98 build puts the compressed FreeBSD installer and the
+board DTB in one ARM64 EFI file. It requires U-Boot with working TFTP and the
+EFI Device Tree Fixup Protocol. The loader allocates space for decompression
+and applies the board DTB during boot.
+
+### Build and publish the EFI
+
+Use the builder and FreeBSD source branches named `work/ramboot-self-extract`.
+With the release archives and Ports packages available, run this from the
+builder directory.
+
+```sh
+BOARD=g98 INSTALLER=YES RAMBOOT=YES RAMBOOT_SELF_EXTRACT=YES ./make-freebsd14-image.sh
+```
+
+Copy the generated `*-ramboot.efi` to the TFTP server's root directory as
+`ramboot.efi`. That is the only installer file the server needs for this
+workflow. Use the artifact built for your board.
+
+### Configure networking in U-Boot
+
+Restart G98 and select **U-Boot CLI** from the boot menu. These examples use
+`eth1`, the connected port in the G98 test. Select the interface that is
+connected on your board. Replace the example IP addresses with your own.
+
+With DHCP, disable automatic file loading and wait for the lease before
+setting the TFTP server address.
+
+```text
+setenv ethact eth1
+setenv autoload no
+setenv autostart no
+if dhcp; then setenv serverip 192.0.2.10; fi
+```
+
+For a static IP on the same subnet as the server, set the addresses directly.
+
+```text
+setenv ethact eth1
+setenv autostart no
+setenv ipaddr 192.0.2.20
+setenv netmask 255.255.255.0
+setenv serverip 192.0.2.10
+```
+
+### Boot the installer
+
+```text
+if tftpboot ${loadaddr} ramboot.efi; then bootefi ${loadaddr}:${filesize}; fi
+```
+
+`${loadaddr}` is supplied by U-Boot, and TFTP sets `${filesize}` to the EFI
+file size. On the tested G98, the loader reports
+`RAM boot: decompressed UFS and installed board DTB` and boots FreeBSD from
+`/dev/md0`. The installer then offers **Install**, **Shell**, and
+**Live System**. These commands boot from RAM for the current session.
