@@ -633,7 +633,7 @@ Prepare the arm64 buildworld tree, release archives, and
 install `fdtoverlay` on the build host. Run this from the builder directory.
 
 ```sh
-BOARD=g98 INSTALLER=YES RAMBOOT=YES RAMBOOT_SELF_EXTRACT=YES ./make-freebsd14-image.sh
+BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
 ```
 
 Copy the generated `*-ramboot.efi` to the TFTP server's root directory as

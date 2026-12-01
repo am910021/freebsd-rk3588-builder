@@ -27,7 +27,6 @@ LOGO_BMP=${LOGO_BMP:-${IMAGE_LOGO_BMP}}
 ROOTFS_TYPE=${ROOTFS_TYPE:-ufs}
 INSTALLER=${INSTALLER:-NO}
 RAMBOOT=${RAMBOOT:-NO}
-RAMBOOT_SELF_EXTRACT=${RAMBOOT_SELF_EXTRACT:-NO}
 INSTALL_TARGET_ROOT_LABEL=${ROOT_LABEL}
 INSTALL_TARGET_ZFS_POOL_NAME=${ZFS_POOL_NAME}
 INSTALL_TARGET_ESP_MIB=${ESP_SIZE_MIB}
@@ -59,11 +58,6 @@ case "${RAMBOOT}" in
 YES) [ "${INSTALLER}" = "YES" ] || die "RAMBOOT=YES requires INSTALLER=YES" ;;
 NO) ;;
 *) die "RAMBOOT must be YES or NO" ;;
-esac
-case "${RAMBOOT_SELF_EXTRACT}" in
-YES) [ "${RAMBOOT}" = "YES" ] || die "RAMBOOT_SELF_EXTRACT=YES requires RAMBOOT=YES" ;;
-NO) ;;
-*) die "RAMBOOT_SELF_EXTRACT must be YES or NO" ;;
 esac
 OUT=${OUT:-${IMAGE_OUTPUT_DIR}/${BOARD}-freebsd${FREEBSD_OBJ_VERSION}${ROOTFS_SUFFIX}-uboot${UBOOT_VERSION}-${FIRMWARE_MIB}m-${STAMP}.img}
 WORK=${WORK:-}
@@ -336,16 +330,10 @@ if [ "${INSTALLER}" = "YES" ]; then
 	    die "missing installer input: ${MANIFEST_SCRIPT}"
 fi
 if [ "${RAMBOOT}" = "YES" ]; then
-	ramboot_out=${OUT%.img}-ramboot
-	if [ "${RAMBOOT_SELF_EXTRACT}" = "YES" ]; then
-		[ ! -e "${ramboot_out}.efi" ] || die "output already exists: ${ramboot_out}.efi"
-		grep -q MD_IMAGE_RAW_SIZE "${FREEBSD_SRC_DIR}/stand/loader.mk" ||
-		    die "self-extracting RAM boot requires the experimental FreeBSD loader"
-	else
-		for file in "${ramboot_out}.efi.gz" "${ramboot_out}.dtb"; do
-			[ ! -e "${file}" ] || die "output already exists: ${file}"
-		done
-	fi
+	ramboot_out=${OUT%.img}-ramboot.efi
+	[ ! -e "${ramboot_out}" ] || die "output already exists: ${ramboot_out}"
+	grep -q MD_IMAGE_RAW_SIZE "${FREEBSD_SRC_DIR}/stand/loader.mk" ||
+	    die "RAMBOOT requires FreeBSD loader support for embedded gzip and DTB"
 	[ -d "${FREEBSD_OBJ}/tmp/usr/bin" ] ||
 	    die "RAMBOOT requires the arm64 buildworld tree; run ./build-freebsd-release.sh"
 	[ -n "${installer_pkg}" ] || die "RAMBOOT requires rk3588-installer in PORT_ORIGINS"
@@ -718,8 +706,8 @@ fi
 
 # Input: configured live root, selected DTB and an existing arm64 buildworld.
 # Input example: RAMBOOT=YES root_mnt=<WORK>/root-mounted.
-# Output: stages a self-contained EFI loader and a matching DTB in WORK.
-# Output example: <WORK>/ramboot.efi.gz and <WORK>/ramboot.dtb.
+# Output: stages a self-extracting EFI loader with an embedded board DTB.
+# Output example: <WORK>/ramboot.efi.
 build_ramboot()
 (
 	set -o pipefail
@@ -756,17 +744,13 @@ EOF
 	    "${loader_root}/live.ufs" "${root_mnt}"
 	makefs -t ffs -o version=2,minfree=0 -R 1m \
 	    "${WORK}/ramboot.ufs" "${loader_root}"
-	embed_image="${WORK}/ramboot.ufs"
-	loader_bytes=$(stat -f %z "${embed_image}")
-	loader_args="MD_IMAGE_SIZE=${loader_bytes}"
-	if [ "${RAMBOOT_SELF_EXTRACT}" = "YES" ]; then
-		dtb_bytes=$(stat -f %z "${WORK}/ramboot.dtb")
-		embed_image="${WORK}/ramboot-embedded.ufs.gz"
-		cat "${WORK}/ramboot.ufs" "${WORK}/ramboot.dtb" | gzip -n -1c > "${embed_image}"
-		compressed_bytes=$(stat -f %z "${embed_image}")
-		aligned_bytes=$(( (compressed_bytes + 511) / 512 * 512 ))
-		loader_args="MD_IMAGE_SIZE=${aligned_bytes} MD_IMAGE_RAW_SIZE=${loader_bytes} MD_IMAGE_DTB_SIZE=${dtb_bytes}"
-	fi
+	loader_bytes=$(stat -f %z "${WORK}/ramboot.ufs")
+	dtb_bytes=$(stat -f %z "${WORK}/ramboot.dtb")
+	embed_image="${WORK}/ramboot-embedded.ufs.gz"
+	cat "${WORK}/ramboot.ufs" "${WORK}/ramboot.dtb" | gzip -n -1c > "${embed_image}"
+	compressed_bytes=$(stat -f %z "${embed_image}")
+	aligned_bytes=$(( (compressed_bytes + 511) / 512 * 512 ))
+	loader_args="MD_IMAGE_SIZE=${aligned_bytes} MD_IMAGE_RAW_SIZE=${loader_bytes} MD_IMAGE_DTB_SIZE=${dtb_bytes}"
 	live_bytes=$(stat -f %z "${loader_root}/live.ufs")
 	# Reserve room for the kernel, modules and metadata beyond the RAM root.
 	staging_mib=$(( (live_bytes + 1048575) / 1048576 + 128 ))
@@ -784,9 +768,6 @@ EOF
 	cp "${loader}" "${WORK}/ramboot.efi"
 	sh "${FREEBSD_SRC_DIR}/sys/tools/embed_mfs.sh" \
 	    "${WORK}/ramboot.efi" "${embed_image}"
-	if [ "${RAMBOOT_SELF_EXTRACT}" = "NO" ]; then
-		gzip -n -1c "${WORK}/ramboot.efi" > "${WORK}/ramboot.efi.gz"
-	fi
 )
 
 # Input: ROOTFS_TYPE, root_mnt, md and calculated root partition sizing.
@@ -982,7 +963,7 @@ ls -lh "${OUT}" "${OUT}.sha256" "${OUT}.build-info.txt"
 
 # Input: optional environment configuration and zero, three or four CLI arguments.
 # Input example: BOARD=g98 INSTALLER=YES ./make-freebsd14-image.sh
-# Output: creates RAM boot EFI/DTB or a verified disk image and metadata.
+# Output: creates a single RAM boot EFI or a verified disk image and metadata.
 # Output example: output/14.3-p16/g98-freebsd14.3-p16-installer-...img
 main()
 {
@@ -997,14 +978,8 @@ main()
 		stage_installer_payload
 		write_system_configuration
 		build_ramboot
-		if [ "${RAMBOOT_SELF_EXTRACT}" = "YES" ]; then
-			mv "${WORK}/ramboot.efi" "${ramboot_out}.efi"
-			ls -lh "${ramboot_out}.efi"
-		else
-			mv "${WORK}/ramboot.dtb" "${ramboot_out}.dtb"
-			mv "${WORK}/ramboot.efi.gz" "${ramboot_out}.efi.gz"
-			ls -lh "${ramboot_out}.efi.gz" "${ramboot_out}.dtb"
-		fi
+		mv "${WORK}/ramboot.efi" "${ramboot_out}"
+		ls -lh "${ramboot_out}"
 		return 0
 	fi
 	if [ "${INSTALLER}" = "YES" ] && [ "${ROOTFS_TYPE}" = "ufs" ]; then

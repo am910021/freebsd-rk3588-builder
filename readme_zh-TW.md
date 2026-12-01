@@ -598,7 +598,7 @@ Builder 與 FreeBSD 原始碼都使用 `work/ramboot-self-extract` 分支。
 建置主機需安裝 `fdtoverlay`。在 builder 目錄執行下列指令。
 
 ```sh
-BOARD=g98 INSTALLER=YES RAMBOOT=YES RAMBOOT_SELF_EXTRACT=YES ./make-freebsd14-image.sh
+BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
 ```
 
 將對應板型的 `*-ramboot.efi` 複製到 TFTP 伺服器的根目錄，命名為
