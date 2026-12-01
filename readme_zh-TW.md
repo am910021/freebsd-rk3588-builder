@@ -586,13 +586,13 @@ eMMC，在沒有已驗證的備援開機來源前不可停用 SPI。NanoPC 的 e
 
 ## 透過 TFTP 啟動單檔 RAM installer
 
-G98 的實驗版將壓縮的 FreeBSD installer 與板級 DTB 放進一個 ARM64 EFI 檔案。
+G98 的 RAM installer 將壓縮的 FreeBSD installer 與板級 DTB 放進一個 ARM64 EFI 檔案。
 U-Boot 需要可用的 TFTP 與 EFI Device Tree Fixup Protocol。開機時，loader 會自行配置
 解壓所需的記憶體，並套用板級 DTB。
 
 ### 建置並放置 EFI
 
-Builder 與 FreeBSD 原始碼都使用 `work/ramboot-self-extract` 分支。
+Builder 使用 `main`，FreeBSD 原始碼使用 `yuri/14.3-p16_rk3588-overlay`。
 建置前需準備 arm64 buildworld 物件目錄、release archives 和
 `rk3588-installer` 0.6.18 以上。若設定了 `UBOOT_FDT_OVERLAYS`，
 建置主機需安裝 `fdtoverlay`。在 builder 目錄執行下列指令。

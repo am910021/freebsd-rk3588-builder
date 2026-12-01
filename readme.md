@@ -620,14 +620,14 @@ fallback evidence, and backups are recorded in
 
 ## Single-file RAM installer over TFTP
 
-The experimental G98 build puts the compressed FreeBSD installer and the
+The G98 RAM installer build puts the compressed FreeBSD installer and the
 board DTB in one ARM64 EFI file. It requires U-Boot with working TFTP and the
 EFI Device Tree Fixup Protocol. The loader allocates space for decompression
 and applies the board DTB during boot.
 
 ### Build and publish the EFI
 
-Use the builder and FreeBSD source branches named `work/ramboot-self-extract`.
+Use builder `main` and FreeBSD `yuri/14.3-p16_rk3588-overlay`.
 Prepare the arm64 buildworld tree, release archives, and
 `rk3588-installer` 0.6.18 or newer. If `UBOOT_FDT_OVERLAYS` is set,
 install `fdtoverlay` on the build host. Run this from the builder directory.
