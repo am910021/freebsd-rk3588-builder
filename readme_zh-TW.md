@@ -460,6 +460,34 @@ firmware。
 package 後使用。只有 package 而沒有 payload 時，`rk3588-install`
 會回報缺少 payload 並拒絕執行安裝。
 
+### 透過 TFTP 啟動 RAM installer
+
+編譯 release 和 Ports 後，用 `RAMBOOT=YES` 啟用：
+
+```sh
+BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
+```
+
+輸出目錄會同時收到磁碟映像與對應的 `*-ramboot.efi`、`*-ramboot.dtb`。
+請使用相同板型的產物。EFI 內含 live system 與離線安裝檔。
+建置需要 arm64 buildworld 物件目錄，以及 rk3588-installer 0.6.18
+以上。若設定了 `UBOOT_FDT_OVERLAYS`，建置主機需有 `fdtoverlay`，
+用來將 overlays 套入 RAM boot DTB。
+
+把 EFI 與 DTB 放到 TFTP 伺服器。從 U-Boot CLI 使用已可連線的網卡，
+並替換下列伺服器位址與檔名：
+
+```text
+setenv autoload no
+dhcp
+setenv serverip 192.0.2.10
+if tftpboot 0x12000000 board-installer-ramboot.dtb; then if tftpboot 0x40000000 board-installer-ramboot.efi; then bootefi 0x40000000:${filesize} 0x12000000; fi; fi
+```
+
+Installer 從可讀寫的 `/dev/md0` 啟動，之後使用映像內的安裝檔。
+
+### 磁碟配置
+
 image builder 與 `rk3588-install` 會產生新的 GPT partition GUID，並以
 `/dev/gptid/<GUID>` 指定 UFS root、ESP 與 swap。filesystem 與 GPT label
 只保留作辨識，不再因同名 label 導向錯誤磁碟。
