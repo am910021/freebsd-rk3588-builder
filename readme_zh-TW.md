@@ -460,46 +460,6 @@ firmware。
 package 後使用。只有 package 而沒有 payload 時，`rk3588-install`
 會回報缺少 payload 並拒絕執行安裝。
 
-### 透過 TFTP 啟動 RAM installer
-
-編譯 release 和 Ports 後，用 `RAMBOOT=YES` 啟用：
-
-```sh
-BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
-```
-
-RAM installer 會直接產出 `*-ramboot.efi.gz` 和 `*-ramboot.dtb`。
-若需要磁碟安裝映像，請另外執行一次並指定 `RAMBOOT=NO`。
-請使用相同板型的產物。EFI 內含 live system 與離線安裝檔。
-開機時，`/usr/local`、套件資料庫與下載快取會複製到共用的 1 GiB tmpfs。
-在 RAM installer 內額外安裝的套件會在重開機後消失。
-建置需要 arm64 buildworld 物件目錄，以及 rk3588-installer 0.6.18
-以上。若設定了 `UBOOT_FDT_OVERLAYS`，建置主機需有 `fdtoverlay`，
-用來將 overlays 套入 RAM boot DTB。
-
-把壓縮後的 EFI 與 DTB 放到 TFTP 伺服器。從 G98 的 U-Boot CLI 使用已可連線的網卡，
-並替換下列伺服器位址與檔名：
-
-```text
-setenv autoload no
-dhcp
-setenv serverip 192.0.2.10
-if tftpboot 0x12000000 board-installer-ramboot.dtb; then
-    if tftpboot 0x80000000 board-installer-ramboot.efi.gz; then
-        if unzip 0x80000000 0x40000000 0x40000000; then
-            bootefi 0x40000000:${filesize} 0x12000000
-        fi
-    fi
-fi
-```
-
-此範例需要 U-Boot 的 `unzip`，可解壓最多 1 GiB 的 EFI。
-壓縮來源與解壓目的位址範圍需分開，`unzip` 會把解壓後的大小寫入 `${filesize}` 供 `bootefi` 使用。
-
-Installer 從可讀寫的 `/dev/md0` 啟動，之後使用映像內的安裝檔。
-
-實驗性單檔 EFI 的操作方式請見[透過 TFTP 啟動單檔 RAM installer](#透過-tftp-啟動單檔-ram-installer)。
-
 ### 磁碟配置
 
 image builder 與 `rk3588-install` 會產生新的 GPT partition GUID，並以
@@ -633,7 +593,9 @@ U-Boot 需要可用的 TFTP 與 EFI Device Tree Fixup Protocol。開機時，loa
 ### 建置並放置 EFI
 
 Builder 與 FreeBSD 原始碼都使用 `work/ramboot-self-extract` 分支。
-準備好 release archives 和 Ports 套件後，在 builder 目錄執行下列指令。
+建置前需準備 arm64 buildworld 物件目錄、release archives 和
+`rk3588-installer` 0.6.18 以上。若設定了 `UBOOT_FDT_OVERLAYS`，
+建置主機需安裝 `fdtoverlay`。在 builder 目錄執行下列指令。
 
 ```sh
 BOARD=g98 INSTALLER=YES RAMBOOT=YES RAMBOOT_SELF_EXTRACT=YES ./make-freebsd14-image.sh
@@ -675,4 +637,5 @@ if tftpboot ${loadaddr} ramboot.efi; then bootefi ${loadaddr}:${filesize}; fi
 `${loadaddr}` 由 U-Boot 提供，TFTP 會將 EFI 檔案大小寫入 `${filesize}`。
 G98 實測時，loader 顯示 `RAM boot: decompressed UFS and installed board DTB`，
 再由 `/dev/md0` 啟動 FreeBSD。接著會出現 **Install**、**Shell** 和
-**Live System** 選單。這些指令只啟動這一次的 RAM installer。
+**Live System** 選單。Installer 自帶離線安裝檔，並提供共用的 1 GiB tmpfs
+給 `/usr/local`、套件資料庫及下載快取。Live System 內額外安裝的套件會在重開機後消失。

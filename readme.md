@@ -487,49 +487,6 @@ An image with only `INSTALLER=YES` becomes usable after installing the
 payload, so `rk3588-install` reports the missing payload and refuses to
 install.
 
-### RAM installer over TFTP
-
-After building the release and Ports, opt in with `RAMBOOT=YES`:
-
-```sh
-BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
-```
-
-The RAM installer build writes `*-ramboot.efi.gz` and `*-ramboot.dtb` directly.
-For a disk installer image, run the command separately with `RAMBOOT=NO`.
-Use the EFI and DTB for the selected board. The
-EFI binary contains the live system and offline installation payload. At
-boot, it copies `/usr/local`, the package database, and the package cache to
-a shared 1 GiB tmpfs. Packages installed in the RAM installer are temporary.
-RAM boot requires the arm64 buildworld tree and rk3588-installer 0.6.18
-or newer. If you configure `UBOOT_FDT_OVERLAYS`, install `fdtoverlay`
-on the build host to merge them into the RAM boot DTB.
-
-Put the compressed EFI and DTB on a TFTP server. From U-Boot CLI on G98, use the
-working Ethernet interface and replace the server address and filenames:
-
-```text
-setenv autoload no
-dhcp
-setenv serverip 192.0.2.10
-if tftpboot 0x12000000 board-installer-ramboot.dtb; then
-    if tftpboot 0x80000000 board-installer-ramboot.efi.gz; then
-        if unzip 0x80000000 0x40000000 0x40000000; then
-            bootefi 0x40000000:${filesize} 0x12000000
-        fi
-    fi
-fi
-```
-
-The example requires U-Boot `unzip` and allows an uncompressed EFI up to
-1 GiB. Keep the compressed source and decompression destination separate.
-`unzip` sets `${filesize}` to the uncompressed size for `bootefi`.
-
-The installer starts from a writable `/dev/md0` and uses its bundled
-installation files after boot.
-
-For the experimental single-file EFI, see [Single-file RAM installer over TFTP](#single-file-ram-installer-over-tftp).
-
 ### Disk layout
 
 The image builder and `rk3588-install` generate new GPT partition GUIDs and
@@ -671,8 +628,9 @@ and applies the board DTB during boot.
 ### Build and publish the EFI
 
 Use the builder and FreeBSD source branches named `work/ramboot-self-extract`.
-With the release archives and Ports packages available, run this from the
-builder directory.
+Prepare the arm64 buildworld tree, release archives, and
+`rk3588-installer` 0.6.18 or newer. If `UBOOT_FDT_OVERLAYS` is set,
+install `fdtoverlay` on the build host. Run this from the builder directory.
 
 ```sh
 BOARD=g98 INSTALLER=YES RAMBOOT=YES RAMBOOT_SELF_EXTRACT=YES ./make-freebsd14-image.sh
@@ -718,4 +676,6 @@ if tftpboot ${loadaddr} ramboot.efi; then bootefi ${loadaddr}:${filesize}; fi
 file size. On the tested G98, the loader reports
 `RAM boot: decompressed UFS and installed board DTB` and boots FreeBSD from
 `/dev/md0`. The installer then offers **Install**, **Shell**, and
-**Live System**. These commands boot from RAM for the current session.
+**Live System**. The installer carries its offline installation files and
+uses a shared 1 GiB tmpfs for `/usr/local`, the package database, and the
+package cache. Packages installed in this live session are temporary.
