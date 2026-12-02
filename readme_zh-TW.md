@@ -584,58 +584,40 @@ eMMC，在沒有已驗證的備援開機來源前不可停用 SPI。NanoPC 的 e
 指令、回退證據與備份資訊記錄於工作目錄的
 `feature/rk3588-uboot-manual-spi-install-and-removal.md`。
 
-## 透過 TFTP 啟動單檔 RAM installer
+## 網路安裝
 
-G98 的 RAM installer 將壓縮的 FreeBSD installer 與板級 DTB 放進一個 ARM64 EFI 檔案。
-U-Boot 需要可用的 TFTP 與 EFI Device Tree Fixup Protocol。開機時，loader 會自行配置
-解壓所需的記憶體，並套用板級 DTB。
-
-### 建置並放置 EFI
-
-Builder 使用 `main`，FreeBSD 原始碼使用 `yuri/14.3-p16_rk3588-overlay`。
-建置前需準備 arm64 buildworld 物件目錄、release archives 和
-`rk3588-installer` 0.6.18 以上。若設定了 `UBOOT_FDT_OVERLAYS`，
-建置主機需安裝 `fdtoverlay`。在 builder 目錄執行下列指令。
+先建置 release archives 與板級套件。網路安裝需使用
+rk3588-installer 0.6.20 以上，以及支援 TFTP 和 `blkmap` 的 U-Boot。
+Builder 使用 release archives 內的一般 FreeBSD EFI loader。
 
 ```sh
-BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
+BOARD=g98 INSTALLER=YES NETINSTALL=YES \
+    NETINSTALL_URL=http://192.0.2.10/g98-install \
+    ./make-freebsd14-image.sh
 ```
 
-將對應板型的 `*-ramboot.efi` 複製到 TFTP 伺服器的根目錄，命名為
-`ramboot.efi`。這個流程只需要提供這一個 installer 檔案。
+產出的 `*-netinstall/` 目錄包含 `boot.img`、`boot.img.sha256`、`boot.img.blocks`
+和 `http/`。用 TFTP 提供 `boot.img`，並把 `http/` 的內容發布到
+安裝時要輸入的 URL。`NETINSTALL_URL` 為選填，用於預填該欄位。
+開機檔和 HTTP 內容要來自同一輪建置，因為開機映像
+記錄了每個安裝檔及套件的 SHA-256。
 
-### 設定 U-Boot 網路
-
-重啟 G98，在開機選單選 **U-Boot CLI**。下列範例用的是實測接線的 `eth1`。
-請依實際接線選擇介面，並替換範例的 IP 位址。
-
-使用 DHCP 時，先關閉自動下載。取得租約後再設定 TFTP 伺服器位址。
+在 G98 選擇 U-Boot CLI，依實際接線設定網路。以下範例使用曾在
+G98 驗證的 RAM 位址，並假設本次 U-Boot 尚未建立其他 `blkmap` 映射。將 `<boot-image-blocks>` 換成
+`boot.img.blocks` 中的十六進位磁區數。
 
 ```text
 setenv ethact eth1
-setenv autoload no
-setenv autostart no
-if dhcp; then setenv serverip 192.0.2.10; fi
-```
-
-若使用和伺服器同一子網的固定 IP，可直接設定各位址。
-
-```text
-setenv ethact eth1
-setenv autostart no
+setenv ethrotate no
 setenv ipaddr 192.0.2.20
 setenv netmask 255.255.255.0
 setenv serverip 192.0.2.10
+tftpboot 0x40000000 boot.img && blkmap create netinstall && blkmap map netinstall 0 <boot-image-blocks> mem 40000000
+fatload blkmap 0:1 ${fdt_addr_r} /dtb/freebsd.dtb && fatload blkmap 0:1 ${kernel_addr_r} /EFI/BOOT/BOOTAA64.EFI && bootefi ${kernel_addr_r} ${fdt_addr_r}
 ```
 
-### 啟動 installer
-
-```text
-if tftpboot ${loadaddr} ramboot.efi; then bootefi ${loadaddr}:${filesize}; fi
-```
-
-`${loadaddr}` 由 U-Boot 提供，TFTP 會將 EFI 檔案大小寫入 `${filesize}`。
-G98 實測時，loader 顯示 `RAM boot: decompressed UFS and installed board DTB`，
-再由 `/dev/md0` 啟動 FreeBSD。接著會出現 **Install**、**Shell** 和
-**Live System** 選單。Installer 自帶離線安裝檔，並提供共用的 1 GiB tmpfs
-給 `/usr/local`、套件資料庫及下載快取。Live System 內額外安裝的套件會在重開機後消失。
+進入 FreeBSD 歡迎選單後，先從 **Shell** 設定網路，例如在有接線的介面
+執行 `dhclient rge1`。離開 Shell 後選擇 **Install**。在 **Network Installation Source**
+畫面接受預設網址或輸入另一個伺服器。腳本可設定 `RK3588_INSTALL_URL`
+略過這個畫面。每次在安裝目標磁碟只暫存一個已校驗的下載檔。Installer 會在
+詢問是否清除磁碟前檢查 HTTP 檔案可讀性。

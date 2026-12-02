@@ -26,7 +26,8 @@ STAMP=${STAMP:-$(date +%Y%m%d-%H%M%S)}
 LOGO_BMP=${LOGO_BMP:-${IMAGE_LOGO_BMP}}
 ROOTFS_TYPE=${ROOTFS_TYPE:-ufs}
 INSTALLER=${INSTALLER:-NO}
-RAMBOOT=${RAMBOOT:-NO}
+NETINSTALL=${NETINSTALL:-NO}
+NETINSTALL_URL=${NETINSTALL_URL:-}
 INSTALL_TARGET_ROOT_LABEL=${ROOT_LABEL}
 INSTALL_TARGET_ZFS_POOL_NAME=${ZFS_POOL_NAME}
 INSTALL_TARGET_ESP_MIB=${ESP_SIZE_MIB}
@@ -54,12 +55,25 @@ esac
 if [ "${INSTALLER}" = "YES" ]; then
 	echo "== INSTALLER=YES: installer payload enabled =="
 fi
-case "${RAMBOOT}" in
-YES) [ "${INSTALLER}" = "YES" ] || die "RAMBOOT=YES requires INSTALLER=YES" ;;
+case "${RAMBOOT:-NO}" in
 NO) ;;
-*) die "RAMBOOT must be YES or NO" ;;
+*) die "RAMBOOT was retired with the single-file EFI installer" ;;
 esac
 OUT=${OUT:-${IMAGE_OUTPUT_DIR}/${BOARD}-freebsd${FREEBSD_OBJ_VERSION}${ROOTFS_SUFFIX}-uboot${UBOOT_VERSION}-${FIRMWARE_MIB}m-${STAMP}.img}
+case "${NETINSTALL}" in
+YES)
+	[ "${INSTALLER}" = YES ] && [ "${ROOTFS_TYPE}" = ufs ] ||
+	    die "NETINSTALL=YES requires INSTALLER=YES and ROOTFS_TYPE=ufs"
+	NETINSTALL_URL=${NETINSTALL_URL%/}
+	case "${NETINSTALL_URL}" in
+	*[[:space:]]*) die "NETINSTALL_URL must not contain whitespace" ;;
+	''|http://[!/]*|https://[!/]*) ;;
+	*) die "NETINSTALL_URL must specify the HTTP(S) payload directory" ;;
+	esac
+	;;
+NO) ;;
+*) die "NETINSTALL must be YES or NO" ;;
+esac
 WORK=${WORK:-}
 BOARD_PACKAGE_OVERRIDE=
 board_registered_packages=
@@ -97,6 +111,8 @@ case $# in
 		;;
 	*) usage ;;
 esac
+
+[ "${NETINSTALL}" = NO ] || OUT=${OUT%.img}-netinstall
 
 UBOOT_BIN=${UBOOT_DIR}/${BOARD}-uboot-${FIRMWARE_MIB}m-mmc.bin
 UBOOT_UPDATE_BIN=${UBOOT_DIR}/firmware-update-mmc.bin
@@ -219,7 +235,6 @@ root_stage=
 esp_mnt=
 AUTO_WORK=0
 
-[ "${RAMBOOT}" = "NO" ] || return 0
 	case "${ESP_SIZE_MIB}" in
 		''|*[!0-9]*) die "ESP size must be a whole number of MiB" ;;
 	esac
@@ -325,28 +340,24 @@ done
 for file in ${board_registered_packages} ${board_nonregistered_packages}; do
 	[ -f "${file}" ] || die "missing board package: ${file}"
 done
-if [ "${INSTALLER}" = "YES" ]; then
+if [ "${INSTALLER}" = "YES" ] && [ "${NETINSTALL}" = NO ]; then
 	[ -f "${MANIFEST_SCRIPT}" ] ||
 	    die "missing installer input: ${MANIFEST_SCRIPT}"
 fi
-if [ "${RAMBOOT}" = "YES" ]; then
-	ramboot_out=${OUT%.img}-ramboot.efi
-	[ ! -e "${ramboot_out}" ] || die "output already exists: ${ramboot_out}"
-	grep -q MD_IMAGE_RAW_SIZE \
-	    "${FREEBSD_SRC_DIR}/stand/efi/loader/Makefile" "${FREEBSD_SRC_DIR}/stand/loader.mk" ||
-	    die "RAMBOOT requires FreeBSD loader support for embedded gzip and DTB"
-	[ -d "${FREEBSD_OBJ}/tmp/usr/bin" ] ||
-	    die "RAMBOOT requires the arm64 buildworld tree; run ./build-freebsd-release.sh"
-	[ -n "${installer_pkg}" ] || die "RAMBOOT requires rk3588-installer in PORT_ORIGINS"
+[ ! -e "${OUT}" ] || die "output already exists: ${OUT}"
+if [ "${NETINSTALL}" = YES ]; then
+	[ -n "${installer_pkg}" ] || die "NETINSTALL requires rk3588-installer"
 	installer_version=$(pkg query -F "${installer_pkg}" '%v')
-	[ "$(pkg version -t "${installer_version}" 0.6.18)" != '<' ] ||
-	    die "RAMBOOT requires rk3588-installer 0.6.18 or newer; run ./build-ports.sh"
-	for cmd in awk find gzip install make makefs mktemp pkg sha256 stat tar; do
+	[ "$(pkg version -t "${installer_version}" 0.6.20)" != '<' ] ||
+	    die "NETINSTALL requires rk3588-installer 0.6.20 or newer"
+	for cmd in makefs mkimg sha256 pkg; do
 		command -v "${cmd}" >/dev/null 2>&1 || die "missing command: ${cmd}"
 	done
+	if [ -n "${UBOOT_FDT_OVERLAYS}" ]; then
+		command -v fdtoverlay >/dev/null 2>&1 || die "missing command: fdtoverlay"
+	fi
 	return 0
 fi
-[ ! -e "${OUT}" ] || die "output already exists: ${OUT}"
 for file in "${UBOOT_BIN}" "${IDBLOADER}" "${UBOOT_ITB}" "${LOGO_BMP}"; do
 	[ -f "${file}" ] || die "missing input: ${file}"
 done
@@ -383,10 +394,8 @@ trap cleanup EXIT INT TERM
 mkdir -p "$(dirname "${OUT}")"
 root_mnt="${WORK}/root"
 mkdir -p "${root_mnt}"
-if [ "${RAMBOOT}" = "NO" ]; then
-	esp_mnt="${WORK}/esp"
-	mkdir -p "${esp_mnt}"
-fi
+esp_mnt="${WORK}/esp"
+mkdir -p "${esp_mnt}"
 }
 
 # Input: output/layout/U-Boot globals and prepared WORK mount paths.
@@ -486,25 +495,29 @@ if [ "${INSTALLER}" = "YES" ]; then
 	payload="${root_mnt}/usr/local/share/rk3588-installer"
 	mkdir -p "${distdir}" "${payload}" \
 	    "${root_mnt}/usr/local/sbin"
-	cp -p "${BASE_TXZ}" "${distdir}/base.txz"
-	cp -p "${KERNEL_TXZ}" "${distdir}/kernel.txz"
-	(
-		cd "${distdir}"
-		sh "${MANIFEST_SCRIPT}" base.txz kernel.txz > MANIFEST
-	)
-	cp -p "${UBOOT_UPDATE_BIN}" "${payload}/firmware-update.bin"
-	cp -p "${pkg_package}" "${payload}/pkg.pkg"
-	cp -p "${uboot_tools_pkg}" "${payload}/uboot-tools.pkg"
-	for board_package in ${board_registered_packages}; do
-		cp -p "${board_package}" "${payload}/${board_package##*/}"
-	done
-	if [ -n "${board_nonregistered_packages}" ]; then
-		mkdir -p "${payload}/non-registered"
-		for board_package in ${board_nonregistered_packages}; do
-			cp -p "${board_package}" \
-			    "${payload}/non-registered/${board_package##*/}"
+	if [ "${NETINSTALL}" = YES ]; then
+		stage_network_payload "${payload}"
+	else
+		cp -p "${BASE_TXZ}" "${distdir}/base.txz"
+		cp -p "${KERNEL_TXZ}" "${distdir}/kernel.txz"
+		(
+			cd "${distdir}"
+			sh "${MANIFEST_SCRIPT}" base.txz kernel.txz > MANIFEST
+		)
+		cp -p "${pkg_package}" "${payload}/pkg.pkg"
+		cp -p "${uboot_tools_pkg}" "${payload}/uboot-tools.pkg"
+		for board_package in ${board_registered_packages}; do
+			cp -p "${board_package}" "${payload}/${board_package##*/}"
 		done
+		if [ -n "${board_nonregistered_packages}" ]; then
+			mkdir -p "${payload}/non-registered"
+			for board_package in ${board_nonregistered_packages}; do
+				cp -p "${board_package}" \
+				    "${payload}/non-registered/${board_package##*/}"
+			done
+		fi
 	fi
+	cp -p "${UBOOT_UPDATE_BIN}" "${payload}/firmware-update.bin"
 	cp -p "${FREEBSD_DTB}" "${payload}/freebsd.dtb"
 	if [ -f "${BOARD_DIR}/loader.conf" ]; then
 		cp -p "${BOARD_DIR}/loader.conf" "${payload}/loader.conf.board"
@@ -523,6 +536,34 @@ EOF
 	done
 fi
 }
+
+# Input: live payload directory, for example <WORK>/root/usr/local/share/rk3588-installer.
+# Output: <WORK>/netinstall/http contains the files and the live root pins their hashes.
+stage_network_payload()
+(
+	live_payload=$1
+	http_dir=${WORK}/netinstall/http
+	mkdir -p "${http_dir}/dist" "${http_dir}/pkg" "${http_dir}/files"
+	cp -p "${BASE_TXZ}" "${http_dir}/dist/base.txz"
+	cp -p "${KERNEL_TXZ}" "${http_dir}/dist/kernel.txz"
+	cp -p "${pkg_package}" "${http_dir}/pkg/pkg.pkg"
+	cp -p "${uboot_tools_pkg}" "${http_dir}/pkg/uboot-tools.pkg"
+	for package in ${board_registered_packages}; do
+		cp -p "${package}" "${http_dir}/pkg/"
+	done
+	for package in ${board_nonregistered_packages}; do
+		cp -p "${package}" "${http_dir}/files/"
+	done
+	cd "${http_dir}"
+	set -- dist/base.txz dist/kernel.txz pkg/pkg.pkg pkg/uboot-tools.pkg
+	for file in pkg/*.pkg files/*.pkg; do
+		[ -f "${file}" ] || continue
+		case "${file}" in pkg/pkg.pkg|pkg/uboot-tools.pkg) continue ;; esac
+		set -- "$@" "${file}"
+	done
+	sha256 -r "$@" > "${live_payload}/netinstall.sha256"
+	printf '%s\n' "${NETINSTALL_URL}" > "${live_payload}/netinstall.url"
+)
 
 # Input: populated installer root_mnt, WORK and root/partition sizing globals.
 # Input example: INSTALLER=YES root_mnt=<WORK>/root
@@ -566,10 +607,10 @@ mount_installer_root()
 # Output example: <root_mnt>/boot/loader.conf
 write_system_configuration()
 {
-	# RAM boot mounts a preloaded UFS provider without GPT metadata.
-if [ "${RAMBOOT}" = "YES" ]; then
-	printf '/dev/md0\t/\tufs\trw,noatime\t1 1\n' > "${root_mnt}/etc/fstab"
-else
+	if [ "${NETINSTALL}" = YES ]; then
+		printf '/dev/md0\t/\tufs\trw,noatime\t1 1\n' > "${root_mnt}/etc/fstab"
+	else
+		# Record the image root and ESP in fstab.
 	if [ "${ROOTFS_TYPE}" = "ufs" ]; then
 		printf '/dev/gptid/%s\t/\t\tufs\trw,noatime\t\t1 1\n' \
 		    "${root_uuid}" > "${root_mnt}/etc/fstab"
@@ -582,7 +623,7 @@ else
 		printf '/dev/gptid/%s\tnone\t\tswap\tsw\t\t\t0 0\n' \
 		    "${swap_uuid}" >> "${root_mnt}/etc/fstab"
 	fi
-fi
+	fi
 cat >> "${root_mnt}/etc/fstab" <<'EOF'
 md				/tmp		mfs	rw,noatime,-s256m	0 0
 md				/var/log	mfs	rw,noatime,-s64m	0 0
@@ -608,14 +649,14 @@ if [ -n "${DEVMATCH_BLOCKLIST:-}" ]; then
 	echo "devmatch_blocklist=\"${DEVMATCH_BLOCKLIST}\"" >> \
 	    "${root_mnt}/etc/rc.conf"
 fi
-if [ "${RAMBOOT}" = "NO" ]; then
+if [ "${NETINSTALL}" = NO ]; then
 	echo 'growfs_enable="YES"' >> "${root_mnt}/etc/rc.conf"
-	if [ "${SWAP_SIZE_MIB}" -eq 0 ]; then
-		echo 'growfs_swap_size="0"' >> "${root_mnt}/etc/rc.conf"
-	fi
-	if [ "${ROOTFS_TYPE}" = "zfs" ]; then
-		echo 'zfs_enable="YES"' >> "${root_mnt}/etc/rc.conf"
-	fi
+fi
+if [ "${SWAP_SIZE_MIB}" -eq 0 ]; then
+	echo 'growfs_swap_size="0"' >> "${root_mnt}/etc/rc.conf"
+fi
+if [ "${ROOTFS_TYPE}" = "zfs" ]; then
+	echo 'zfs_enable="YES"' >> "${root_mnt}/etc/rc.conf"
 fi
 
 cat > "${root_mnt}/boot/loader.conf" <<'EOF'
@@ -630,7 +671,7 @@ hw.rk3588.efi_fdt_highmem="1"
 kern.msgbuf_show_timestamp="2"
 kern.msgbufsize="1048576"
 EOF
-if [ "${RAMBOOT}" = "YES" ]; then
+if [ "${NETINSTALL}" = YES ]; then
 	cat >> "${root_mnt}/boot/loader.conf" <<'EOF'
 vfs.root.mountfrom="ufs:/dev/md0"
 vfs.root.mountfrom.options="rw"
@@ -705,70 +746,52 @@ if [ -n "${swap_uuid}" ]; then
 fi
 }
 
-# Input: configured live root, selected DTB and an existing arm64 buildworld.
-# Input example: RAMBOOT=YES root_mnt=<WORK>/root-mounted.
-# Output: stages a self-extracting EFI loader with an embedded board DTB.
-# Output example: <WORK>/ramboot.efi.
-build_ramboot()
+# Input: staged netinstall live root and arm64 loader from kernel/base sets.
+# Output: <OUT>/boot.img for TFTP and <OUT>/http for the HTTP service.
+build_netinstall()
 (
-	set -o pipefail
-	echo "== Building FreeBSD RAM installer =="
-	loader_root="${WORK}/ramboot-loader"
-	loader_obj="${WORK}/ramboot-obj"
-	mkdir -p "${loader_root}" "${loader_obj}"
-	install -m 0555 "${BUILDER_ROOT}/lib/ramboot-pkg-tmpfs.sh" \
-	    "${root_mnt}/etc/rc.d/ramboot_pkg_tmpfs"
-	cp -Rp "${root_mnt}/boot" "${loader_root}/boot"
-	cat >> "${loader_root}/boot/loader.conf" <<'EOF'
+	net_stage=${WORK}/netinstall
+	net_esp=${WORK}/net-esp
+	net_boot=${WORK}/net-boot
+	mkdir -p "${net_esp}/EFI/BOOT" "${net_esp}/dtb" "${net_boot}/boot/kernel"
+	cp -p "${root_mnt}/boot/loader.efi" "${net_esp}/EFI/BOOT/BOOTAA64.EFI"
+	cp -p "${FREEBSD_DTB}" "${net_esp}/dtb/freebsd.dtb"
+	if [ -n "${UBOOT_FDT_OVERLAYS}" ]; then
+		set --
+		for overlay in ${UBOOT_FDT_OVERLAYS}; do
+			case "${overlay}" in */*|*..*) die "invalid overlay name: ${overlay}" ;; esac
+			set -- "$@" "${root_mnt}/boot/dtb/overlays/${overlay}"
+		done
+		fdtoverlay -i "${FREEBSD_DTB}" -o "${net_esp}/dtb/freebsd.dtb" "$@"
+	fi
+	cp -Rp "${root_mnt}/boot/defaults" "${root_mnt}/boot/lua" "${net_boot}/boot/"
+	cp -p "${root_mnt}/boot/loader.conf" "${net_boot}/boot/"
+	cat >> "${net_boot}/boot/loader.conf" <<'EOF'
 mfsroot_load="YES"
 mfsroot_type="mfs_root"
 mfsroot_name="/live.ufs"
 EOF
-	if [ -n "${UBOOT_FDT_OVERLAYS}" ]; then
-		command -v fdtoverlay >/dev/null 2>&1 ||
-		    die "RAMBOOT with UBOOT_FDT_OVERLAYS requires fdtoverlay"
-		set --
-		for overlay in ${UBOOT_FDT_OVERLAYS}; do
-			case "${overlay}" in
-			*/*|*..*) die "invalid overlay name: ${overlay}" ;;
-			*.dtbo) ;;
-			*) die "overlay name must end in .dtbo: ${overlay}" ;;
-			esac
-			set -- "$@" "${root_mnt}/boot/dtb/overlays/${overlay}"
-		done
-		fdtoverlay -i "${FREEBSD_DTB}" -o "${WORK}/ramboot.dtb" "$@"
-	else
-		cp "${FREEBSD_DTB}" "${WORK}/ramboot.dtb"
-	fi
-
-	makefs -t ffs -o version=2,minfree=0 -b 64m -R 1m \
-	    "${loader_root}/live.ufs" "${root_mnt}"
-	makefs -t ffs -o version=2,minfree=0 -R 1m \
-	    "${WORK}/ramboot.ufs" "${loader_root}"
-	loader_bytes=$(stat -f %z "${WORK}/ramboot.ufs")
-	dtb_bytes=$(stat -f %z "${WORK}/ramboot.dtb")
-	embed_image="${WORK}/ramboot-embedded.ufs.gz"
-	cat "${WORK}/ramboot.ufs" "${WORK}/ramboot.dtb" | gzip -n -1c > "${embed_image}"
-	compressed_bytes=$(stat -f %z "${embed_image}")
-	aligned_bytes=$(( (compressed_bytes + 511) / 512 * 512 ))
-	loader_args="MD_IMAGE_SIZE=${aligned_bytes} MD_IMAGE_RAW_SIZE=${loader_bytes} MD_IMAGE_DTB_SIZE=${dtb_bytes}"
-	live_bytes=$(stat -f %z "${loader_root}/live.ufs")
-	# Reserve room for the kernel, modules and metadata beyond the RAM root.
-	staging_mib=$(( (live_bytes + 1048575) / 1048576 + 128 ))
-	# Build the shared libraries first, then reserve the image in Lua EFI only.
-	loader_make="make -C stand/efi/loader_lua MK_FORTH=no MK_LOADER_LUA=yes"
-	env SB="${BUILDER_ROOT}" SB_OBJROOT="${FREEBSD_OBJ_ROOT}/" \
-	    MAKEOBJDIRPREFIX="${loader_obj}" \
-	    BUILDENV_SHELL="sh -c 'make -C stand -j${JOBS} MK_FORTH=no MK_LOADER_LUA=yes all &&
-	    ${loader_make} clean &&
-	    ${loader_make} -j${JOBS} ${loader_args} EFI_STAGING_SIZE=${staging_mib} all'" \
-	    make -C "${FREEBSD_SRC_DIR}" TARGET=arm64 TARGET_ARCH=aarch64 \
-	    SRCCONF=/dev/null __MAKE_CONF=/dev/null buildenv
-	loader=$(find "${loader_obj}" -path '*/stand/efi/loader_lua/loader_lua.efi' -type f -print)
-	[ -f "${loader}" ] || die "RAMBOOT EFI loader was not built"
-	cp "${loader}" "${WORK}/ramboot.efi"
-	sh "${FREEBSD_SRC_DIR}/sys/tools/embed_mfs.sh" \
-	    "${WORK}/ramboot.efi" "${embed_image}"
+	# Keep the kernel modules in the live root and the kernel itself in the boot filesystem.
+	mv "${root_mnt}/boot/kernel/kernel" "${net_boot}/boot/kernel/"
+	[ ! -d "${root_mnt}/boot/modules" ] ||
+	    cp -Rp "${root_mnt}/boot/modules" "${net_boot}/boot/"
+	# Board loader.conf may request modules from /boot/kernel before mounting root.
+	for module in $(awk -F= '/^[a-zA-Z0-9_]+_load="YES"$/ { sub(/_load$/, "", $1); print $1 }' \
+	    "${net_boot}/boot/loader.conf"); do
+		[ ! -f "${root_mnt}/boot/kernel/${module}.ko" ] ||
+		    cp -p "${root_mnt}/boot/kernel/${module}.ko" "${net_boot}/boot/kernel/"
+	done
+	makefs -t ffs -B little -o version=2 -b 16m "${net_boot}/live.ufs" "${root_mnt}"
+	makefs -t ffs -B little -o version=2 "${WORK}/net-boot.ufs" "${net_boot}"
+	makefs -t msdos -s 32m -o fat_type=16 "${WORK}/net-esp.fs" "${net_esp}"
+	mkimg -s gpt -p "efi:=${WORK}/net-esp.fs" \
+	    -p "freebsd-ufs:=${WORK}/net-boot.ufs" -o "${net_stage}/boot.img"
+	(cd "${net_stage}" && sha256 -r boot.img > boot.img.sha256)
+	boot_bytes=$(stat -f %z "${net_stage}/boot.img")
+	printf '%x\n' "$((boot_bytes / 512))" > "${net_stage}/boot.img.blocks"
+	[ ! -e "${OUT}" ] || die "output already exists: ${OUT}"
+	mv "${net_stage}" "${OUT}"
+	ls -lh "${OUT}/boot.img" "${OUT}/boot.img.sha256"
 )
 
 # Input: ROOTFS_TYPE, root_mnt, md and calculated root partition sizing.
@@ -964,7 +987,7 @@ ls -lh "${OUT}" "${OUT}.sha256" "${OUT}.build-info.txt"
 
 # Input: optional environment configuration and zero, three or four CLI arguments.
 # Input example: BOARD=g98 INSTALLER=YES ./make-freebsd14-image.sh
-# Output: creates a single RAM boot EFI or a verified disk image and metadata.
+# Output: creates a verified disk image and metadata.
 # Output example: output/14.3-p16/g98-freebsd14.3-p16-installer-...img
 main()
 {
@@ -974,13 +997,11 @@ main()
 	discover_packages
 	validate_inputs_and_tools
 	prepare_workspace
-	if [ "${RAMBOOT}" = "YES" ]; then
+	if [ "${NETINSTALL}" = YES ]; then
 		install_root_filesystem
 		stage_installer_payload
 		write_system_configuration
-		build_ramboot
-		mv "${WORK}/ramboot.efi" "${ramboot_out}"
-		ls -lh "${ramboot_out}"
+		build_netinstall
 		return 0
 	fi
 	if [ "${INSTALLER}" = "YES" ] && [ "${ROOTFS_TYPE}" = "ufs" ]; then

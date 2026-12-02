@@ -618,64 +618,44 @@ and re-enable also passed U-Boot CLI testing on 2026-09-17. The commands,
 fallback evidence, and backups are recorded in
 `feature/rk3588-uboot-manual-spi-install-and-removal.md` in the project log.
 
-## Single-file RAM installer over TFTP
+## Network installer
 
-The G98 RAM installer build puts the compressed FreeBSD installer and the
-board DTB in one ARM64 EFI file. It requires U-Boot with working TFTP and the
-EFI Device Tree Fixup Protocol. The loader allocates space for decompression
-and applies the board DTB during boot.
-
-### Build and publish the EFI
-
-Use builder `main` and FreeBSD `yuri/14.3-p16_rk3588-overlay`.
-Prepare the arm64 buildworld tree, release archives, and
-`rk3588-installer` 0.6.18 or newer. If `UBOOT_FDT_OVERLAYS` is set,
-install `fdtoverlay` on the build host. Run this from the builder directory.
+Build the release archives and board packages first. Network installation
+requires rk3588-installer 0.6.20 or later and U-Boot with TFTP and `blkmap`.
+The builder uses the regular FreeBSD EFI loader from the release archives.
 
 ```sh
-BOARD=g98 INSTALLER=YES RAMBOOT=YES ./make-freebsd14-image.sh
+BOARD=g98 INSTALLER=YES NETINSTALL=YES \
+    NETINSTALL_URL=http://192.0.2.10/g98-install \
+    ./make-freebsd14-image.sh
 ```
 
-Copy the generated `*-ramboot.efi` to the TFTP server's root directory as
-`ramboot.efi`. That is the only installer file the server needs for this
-workflow. Use the artifact built for your board.
+The resulting `*-netinstall/` directory contains `boot.img`,
+`boot.img.sha256`, `boot.img.blocks`, and `http/`. Serve `boot.img` from TFTP and publish the
+contents of `http/` at the URL you will enter in the installer.
+`NETINSTALL_URL` is optional and prefills that field. Keep both outputs
+from the same build. The boot image pins the SHA-256 hashes of the
+installation sets and packages.
 
-### Configure networking in U-Boot
-
-Restart G98 and select **U-Boot CLI** from the boot menu. These examples use
-`eth1`, the connected port in the G98 test. Select the interface that is
-connected on your board. Replace the example IP addresses with your own.
-
-With DHCP, disable automatic file loading and wait for the lease before
-setting the TFTP server address.
+On G98, select U-Boot CLI and configure networking for the connected port.
+The following example uses the tested G98 RAM address and assumes a fresh
+U-Boot session with no existing `blkmap` maps. Replace `<boot-image-blocks>` with the
+hexadecimal sector count in `boot.img.blocks`.
 
 ```text
 setenv ethact eth1
-setenv autoload no
-setenv autostart no
-if dhcp; then setenv serverip 192.0.2.10; fi
-```
-
-For a static IP on the same subnet as the server, set the addresses directly.
-
-```text
-setenv ethact eth1
-setenv autostart no
+setenv ethrotate no
 setenv ipaddr 192.0.2.20
 setenv netmask 255.255.255.0
 setenv serverip 192.0.2.10
+tftpboot 0x40000000 boot.img && blkmap create netinstall && blkmap map netinstall 0 <boot-image-blocks> mem 40000000
+fatload blkmap 0:1 ${fdt_addr_r} /dtb/freebsd.dtb && fatload blkmap 0:1 ${kernel_addr_r} /EFI/BOOT/BOOTAA64.EFI && bootefi ${kernel_addr_r} ${fdt_addr_r}
 ```
 
-### Boot the installer
-
-```text
-if tftpboot ${loadaddr} ramboot.efi; then bootefi ${loadaddr}:${filesize}; fi
-```
-
-`${loadaddr}` is supplied by U-Boot, and TFTP sets `${filesize}` to the EFI
-file size. On the tested G98, the loader reports
-`RAM boot: decompressed UFS and installed board DTB` and boots FreeBSD from
-`/dev/md0`. The installer then offers **Install**, **Shell**, and
-**Live System**. The installer carries its offline installation files and
-uses a shared 1 GiB tmpfs for `/usr/local`, the package database, and the
-package cache. Packages installed in this live session are temporary.
+In the FreeBSD welcome menu, open **Shell** and configure networking, for
+example with `dhclient rge1` on the connected interface. Then exit the shell
+and choose **Install**. In **Network Installation Source**, accept the
+default URL or enter a different server. For scripted runs, set
+`RK3588_INSTALL_URL` to skip this prompt. FreeBSD stages one verified
+download at a time on the installation target. The installer checks that
+the HTTP files are reachable before asking to erase disks.
