@@ -332,7 +332,8 @@ fi
 if [ "${RAMBOOT}" = "YES" ]; then
 	ramboot_out=${OUT%.img}-ramboot.efi
 	[ ! -e "${ramboot_out}" ] || die "output already exists: ${ramboot_out}"
-	grep -q MD_IMAGE_RAW_SIZE "${FREEBSD_SRC_DIR}/stand/loader.mk" ||
+	grep -q MD_IMAGE_RAW_SIZE \
+	    "${FREEBSD_SRC_DIR}/stand/efi/loader/Makefile" "${FREEBSD_SRC_DIR}/stand/loader.mk" ||
 	    die "RAMBOOT requires FreeBSD loader support for embedded gzip and DTB"
 	[ -d "${FREEBSD_OBJ}/tmp/usr/bin" ] ||
 	    die "RAMBOOT requires the arm64 buildworld tree; run ./build-freebsd-release.sh"
