@@ -89,6 +89,8 @@ Shared defaults are in `builder.conf`. Board-specific settings are in:
 ```text
 boards/nanopc-t6-lts/board.conf
 boards/g98/board.conf
+boards/g98-v1/board.conf
+boards/g98-v2/board.conf
 ```
 
 All settings can be overridden with environment variables. Common settings:
@@ -138,6 +140,16 @@ The U-Boot control DTB is built from the defconfig selected by `board.conf`.
 G98 keeps its not-yet-upstream board files under `boards/g98/u-boot/`; the
 build uses a temporary source clone to apply them without modifying
 `src/u-boot-2026.07`. The vendor 2017 runtime DTB is no longer embedded.
+
+Use the same `BOARD=g98-v1` or `BOARD=g98-v2` for U-Boot, ports,
+and image builds. U-Boot and FreeBSD share the variant DTSI that selects
+the reset for `pcie@fe170000`: GPIO4_B4 on v1 and GPIO1_B4 on v2.
+The PCIe supply configuration stays shared. The legacy `BOARD=g98`
+uses the v1 pin and retains the `G98` firmware identity.
+
+Variant firmware uses the `G98-V1` or `G98-V2` identity. The first
+installation over legacy `G98` firmware requires a board-matched
+manual installation.
 
 Git sources can follow a branch or be pinned to a commit:
 

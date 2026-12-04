@@ -88,6 +88,8 @@ freebsd-rk3588-builder/
 ```text
 boards/nanopc-t6-lts/board.conf
 boards/g98/board.conf
+boards/g98-v1/board.conf
+boards/g98-v2/board.conf
 ```
 
 所有設定都可以用環境變數覆蓋。常用項目：
@@ -133,6 +135,15 @@ U-Boot control DTB 使用 `board.conf` 選定的 defconfig 建置。G98 尚未
 進入 upstream 的 board 檔案放在 `boards/g98/u-boot/`；建置時會在臨時
 source clone 中套用，不會修改 `src/u-boot-2026.07`。系統不再嵌入
 vendor 2017 的 runtime DTB。
+
+建置 U-Boot、ports 和 image 時請使用同一個 `BOARD=g98-v1`
+或 `BOARD=g98-v2`。U-Boot 與 FreeBSD 共用板型 DTSI，
+由它為 `pcie@fe170000` 選擇 reset 腳位。v1 使用 GPIO4_B4，
+v2 使用 GPIO1_B4。PCIe 供電設定維持共用。舊版 `BOARD=g98`
+使用 v1 腳位並保留 `G98` 韌體識別。
+
+板型韌體的識別為 `G98-V1` 或 `G98-V2`。從舊 `G98`
+韌體首次換到板型韌體時，需要手動安裝符合板型的映像。
 
 Git 來源可以使用 branch，或用 commit 固定版本：
 

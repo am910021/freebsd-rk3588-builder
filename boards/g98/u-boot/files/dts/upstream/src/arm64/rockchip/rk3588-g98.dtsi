@@ -189,10 +189,6 @@
 
 &pinctrl {
 	pcie {
-		pcie2x1l0_rst: pcie2x1l0-rst {
-			rockchip,pins = <4 RK_PB4 RK_FUNC_GPIO &pcfg_pull_none>;
-		};
-
 		pcie2x1l1_rst: pcie2x1l1-rst {
 			rockchip,pins = <4 RK_PA2 RK_FUNC_GPIO &pcfg_pull_none>;
 		};
@@ -241,8 +237,6 @@
 &pcie2x1l0 {
 	max-link-speed = <2>;
 	pinctrl-names = "default";
-	pinctrl-0 = <&pcie2x1l0_rst>;
-	reset-gpios = <&gpio4 RK_PB4 GPIO_ACTIVE_HIGH>;
 	supports-clkreq;
 	vpcie3v3-supply = <&vcc3v3_pcie30>;
 	status = "okay";

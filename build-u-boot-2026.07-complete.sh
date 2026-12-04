@@ -90,9 +90,10 @@ validate_build_inputs()
 	[ -n "${UBOOT_FIRMWARE_COMPAT}" ] ||
 	    fail "UBOOT_FIRMWARE_COMPAT is not configured"
 	[ -d "${UBOOT_SRC_DIR}" ] || fail "missing source: ${UBOOT_SRC_DIR}"
-	[ -z "${UBOOT_SOURCE_FILES_DIR}" ] ||
-	    [ -d "${UBOOT_SOURCE_FILES_DIR}" ] ||
-	    fail "missing U-Boot source files: ${UBOOT_SOURCE_FILES_DIR}"
+	for overlay in "${UBOOT_SOURCE_FILES_DIR}" "${UBOOT_VARIANT_FILES_DIR}"; do
+		[ -z "${overlay}" ] || [ -d "${overlay}" ] ||
+		    fail "missing U-Boot source files: ${overlay}"
+	done
 	[ -z "${UBOOT_SOURCE_PATCH_DIR}" ] ||
 	    [ -d "${UBOOT_SOURCE_PATCH_DIR}" ] ||
 	    fail "missing U-Boot patch directory: ${UBOOT_SOURCE_PATCH_DIR}"
@@ -190,17 +191,18 @@ prepare_workspace()
 # Output example: BUILD_SOURCE_DIR=<WORK>/source with a reproducible overlay commit
 prepare_build_source()
 {
-	if [ -n "${UBOOT_SOURCE_FILES_DIR}${UBOOT_SOURCE_PATCH_DIR}" ]; then
+	if [ -n "${UBOOT_SOURCE_FILES_DIR}${UBOOT_VARIANT_FILES_DIR}${UBOOT_SOURCE_PATCH_DIR}" ]; then
 		# Clone the pinned source and overlay board-owned files without changing src/.
 		BUILD_SOURCE_DIR=${WORK}/source
 		git clone --quiet --shared --no-checkout "${UBOOT_SRC_DIR}" \
 		    "${BUILD_SOURCE_DIR}"
 		git -C "${BUILD_SOURCE_DIR}" checkout --quiet --detach \
 		    "${SOURCE_COMMIT}"
-		if [ -n "${UBOOT_SOURCE_FILES_DIR}" ]; then
-			(cd "${UBOOT_SOURCE_FILES_DIR}" && tar -cpf - .) |
+		for overlay in "${UBOOT_SOURCE_FILES_DIR}" "${UBOOT_VARIANT_FILES_DIR}"; do
+			[ -n "${overlay}" ] || continue
+			(cd "${overlay}" && tar -cpf - .) |
 			    (cd "${BUILD_SOURCE_DIR}" && tar -xpf -)
-		fi
+		done
 		if [ -n "${UBOOT_SOURCE_PATCH_DIR}" ]; then
 			for patch_file in "${UBOOT_SOURCE_PATCH_DIR}"/*.patch; do
 				[ -f "${patch_file}" ] || continue
