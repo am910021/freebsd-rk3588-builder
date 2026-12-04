@@ -93,6 +93,9 @@ validate_build_inputs()
 	[ -z "${UBOOT_SOURCE_FILES_DIR}" ] ||
 	    [ -d "${UBOOT_SOURCE_FILES_DIR}" ] ||
 	    fail "missing U-Boot source files: ${UBOOT_SOURCE_FILES_DIR}"
+	[ -z "${UBOOT_SOURCE_PATCH_DIR}" ] ||
+	    [ -d "${UBOOT_SOURCE_PATCH_DIR}" ] ||
+	    fail "missing U-Boot patch directory: ${UBOOT_SOURCE_PATCH_DIR}"
 
 	# Check every host tool and Python module before creating work directories.
 	for cmd in awk bison cp dd grep gmake git mktemp od pkg python3 sha256 \
@@ -181,21 +184,30 @@ prepare_workspace()
 }
 
 # prepare_build_source
-# Input: clean UBOOT_SRC_DIR plus optional UBOOT_SOURCE_FILES_DIR overlay.
+# Input: clean UBOOT_SRC_DIR with optional board overlay and patch directory.
 # Input example: UBOOT_SOURCE_FILES_DIR=/root/freebsd-rk3588-builder/boards/g98/u-boot/source
 # Output: sets BUILD_SOURCE_DIR/BUILD_SOURCE_COMMIT to the exact build tree.
 # Output example: BUILD_SOURCE_DIR=<WORK>/source with a reproducible overlay commit
 prepare_build_source()
 {
-	if [ -n "${UBOOT_SOURCE_FILES_DIR}" ]; then
+	if [ -n "${UBOOT_SOURCE_FILES_DIR}${UBOOT_SOURCE_PATCH_DIR}" ]; then
 		# Clone the pinned source and overlay board-owned files without changing src/.
 		BUILD_SOURCE_DIR=${WORK}/source
 		git clone --quiet --shared --no-checkout "${UBOOT_SRC_DIR}" \
 		    "${BUILD_SOURCE_DIR}"
 		git -C "${BUILD_SOURCE_DIR}" checkout --quiet --detach \
 		    "${SOURCE_COMMIT}"
-		(cd "${UBOOT_SOURCE_FILES_DIR}" && tar -cpf - .) |
-		    (cd "${BUILD_SOURCE_DIR}" && tar -xpf -)
+		if [ -n "${UBOOT_SOURCE_FILES_DIR}" ]; then
+			(cd "${UBOOT_SOURCE_FILES_DIR}" && tar -cpf - .) |
+			    (cd "${BUILD_SOURCE_DIR}" && tar -xpf -)
+		fi
+		if [ -n "${UBOOT_SOURCE_PATCH_DIR}" ]; then
+			for patch_file in "${UBOOT_SOURCE_PATCH_DIR}"/*.patch; do
+				[ -f "${patch_file}" ] || continue
+				git -C "${BUILD_SOURCE_DIR}" apply "${patch_file}" ||
+				    fail "cannot apply U-Boot patch: ${patch_file}"
+			done
+		fi
 		if [ -n "$(git -C "${BUILD_SOURCE_DIR}" status --porcelain)" ]; then
 			# Commit the overlay with the source timestamp for reproducible metadata.
 			SOURCE_COMMIT_DATE=$(git -C "${UBOOT_SRC_DIR}" show -s \

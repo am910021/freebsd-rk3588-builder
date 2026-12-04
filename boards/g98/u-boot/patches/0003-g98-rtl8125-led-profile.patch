@@ -1,0 +1,64 @@
+diff --git a/drivers/net/rtl8169.c b/drivers/net/rtl8169.c
+index 51f0bf2b3b4..d10d6363b11 100644
+--- a/drivers/net/rtl8169.c
++++ b/drivers/net/rtl8169.c
+@@ -149,9 +149,13 @@ enum RTL8169_registers {
+ };
+ 
+ enum RTL8125_registers {
++	LedSel0_8125 = 0x18,
+ 	IntrMask_8125 = 0x38,
+ 	IntrStatus_8125 = 0x3C,
++	LedSel2_8125 = 0x84,
++	LedSel1_8125 = 0x86,
+ 	TxPoll_8125 = 0x90,
++	LedSel3_8125 = 0x96,
+ 	MacOcp = 0xb0,
+ };
+ 
+@@ -1071,6 +1075,36 @@ static int rtl_init(unsigned long dev_ioaddr, const char *name,
+ 	return 0;
+ }
+ 
++static void rtl8125_g98_led_init(struct udevice *dev)
++{
++	struct pci_child_plat *pplat = dev_get_parent_plat(dev);
++	struct rtl8169_private *priv = dev_get_priv(dev);
++	unsigned long ioaddr = priv->iobase;
++	u16 subvendor, subdevice;
++
++	if (!rtl_is_8125(pplat->device) ||
++	    !ofnode_device_is_compatible(ofnode_root(), "g98,rk3588") ||
++	    dm_pci_read_config16(dev, PCI_SUBSYSTEM_VENDOR_ID, &subvendor) ||
++	    dm_pci_read_config16(dev, PCI_SUBSYSTEM_ID, &subdevice))
++		return;
++
++	if (!((pplat->device == 0x8162 && subvendor == 0x1043 &&
++	       subdevice == 0x208f) ||
++	      (pplat->device == 0x8125 && subvendor == PCI_VENDOR_ID_REALTEK &&
++	       subdevice == 0x8125)))
++		return;
++
++	RTL_W8(Cfg9346, Cfg9346_Unlock);
++	mdelay(50);
++	RTL_W8(Config1, 0xcf);
++	RTL_W16(LedSel0_8125, 0x022b);
++	RTL_W16(LedSel1_8125, 0x022b);
++	RTL_W16(LedSel2_8125, 0x022b);
++	RTL_W16(LedSel3_8125, 0x022b);
++	mdelay(100);
++	RTL_W8(Cfg9346, Cfg9346_Lock);
++}
++
+ static int rtl8169_eth_probe(struct udevice *dev)
+ {
+ 	struct pci_child_plat *pplat = dev_get_parent_plat(dev);
+@@ -1103,6 +1137,8 @@ static int rtl8169_eth_probe(struct udevice *dev)
+ 		return ret;
+ 	}
+ 
++	rtl8125_g98_led_init(dev);
++
+ 	/*
+ 	 * WAR for DHCP failure after rebooting from kernel.
+ 	 * Clear RxDv_Gated_En bit which was set by kernel driver.
