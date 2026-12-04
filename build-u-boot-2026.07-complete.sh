@@ -38,7 +38,7 @@ validate_invocation()
 # Input: global FIRMWARE_MIB, BOARD, UBOOT_VERSION, WORK_ROOT and logo settings.
 # Input example: FIRMWARE_MIB=16 BOARD=nanopc-t6-lts
 # Output: calculates firmware offsets and initializes output/work globals.
-# Output example: ENV_OFFSET_HEX=0xf80000 and FINAL_OUT=<WORK_ROOT>/nanopc-t6-lts-uboot-2026.07-16m
+# Output example: ENV_OFFSET_HEX=0xf80000 and FINAL_OUT=<WORK_ROOT>/nanopc-t6-lts-uboot-2026.10-16m
 configure_firmware_layout()
 {
 	case "${FIRMWARE_MIB}" in
@@ -159,7 +159,7 @@ cleanup()
 # Input: global WORK_ROOT, WORK, BOARD, UBOOT_VERSION and FIRMWARE_MIB.
 # Input example: WORK=/tmp/g98-build or an empty WORK for automatic allocation
 # Output: creates work/staging directories and initializes build path globals.
-# Output example: OUT=<WORK_ROOT>/tmp/g98-uboot-2026.07-16m.abcd
+# Output example: OUT=<WORK_ROOT>/tmp/g98-uboot-2026.10-16m.abcd
 prepare_workspace()
 {
 	mkdir -p "${WORK_ROOT}/tmp"
@@ -287,7 +287,7 @@ build_freebsd_dtb()
 
 # stage_build_artifacts
 # Input: BUILD_DIR, LOGO_BMP and OUT paths.
-# Input example: OUT=/work/tmp/g98-uboot-2026.07-16m.abcd
+# Input example: OUT=/work/tmp/g98-uboot-2026.10-16m.abcd
 # Output: copies raw U-Boot, configs, DTBs, logo and SPI image into OUT.
 # Output example: <OUT>/u-boot.bin and <OUT>/u-boot-rockchip-spi.bin
 stage_build_artifacts()
@@ -350,7 +350,7 @@ EOF
 
 # write_checksums
 # Input: complete artifact bundle in OUT and global BOARD/FIRMWARE_MIB/SPI_FIRMWARE_FILE.
-# Input example: OUT=/work/tmp/nanopc-t6-lts-uboot-2026.07-16m.abcd
+# Input example: OUT=/work/tmp/nanopc-t6-lts-uboot-2026.10-16m.abcd
 # Output: writes SHA256SUMS covering every published artifact.
 # Output example: <OUT>/SHA256SUMS
 write_checksums()
@@ -372,7 +372,7 @@ write_checksums()
 
 # publish_bundle
 # Input: staged OUT plus FINAL_OUT, WORK_ROOT and UBOOT_OUTPUT_DIR globals.
-# Input example: FINAL_OUT=<WORK_ROOT>/g98-uboot-2026.07-16m
+# Input example: FINAL_OUT=<WORK_ROOT>/g98-uboot-2026.10-16m
 # Output: atomically publishes copies, refreshes latest links and sets OUT/PUBLISH_OUT.
 # Output example: <WORK_ROOT>/g98-uboot-latest -> <OUT>
 publish_bundle()
@@ -408,7 +408,7 @@ publish_bundle()
 
 # report_outputs
 # Input: published OUT/PUBLISH_OUT and artifact-name globals.
-# Input example: OUT=<WORK_ROOT>/g98-uboot-2026.07-16m
+# Input example: OUT=<WORK_ROOT>/g98-uboot-2026.10-16m
 # Output: prints sizes for key images followed by both bundle paths.
 # Output example: final lines contain OUT and PUBLISH_OUT
 report_outputs()
@@ -429,7 +429,7 @@ report_outputs()
 # Input: no command-line arguments; configuration comes from the environment/files.
 # Input example: BOARD=g98 ./build-u-boot-2026.07-complete.sh
 # Output: builds and publishes a complete, checksummed MMC/SPI U-Boot bundle.
-# Output example: output/14.3-p16/uboot-2026.07/16m/g98/
+# Output example: output/14.3-p16/uboot-2026.10/16m/g98/
 main()
 {
 	builder_load_configuration

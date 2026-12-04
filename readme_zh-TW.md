@@ -2,7 +2,7 @@
 
 在 FreeBSD amd64 主機上建立 RK3588 SBC 使用的：
 
-- U-Boot 2026.07
+- U-Boot 2026.10
 - `if_rge.ko` kernel module 套件
 - FreeBSD arm64 SD card image
 
@@ -67,10 +67,10 @@ freebsd-rk3588-builder/
 │   ├── freebsd-src/
 │   ├── ports/
 │   ├── rkbin/
-│   └── u-boot-2026.07/
+│   └── u-boot/
 ├── work/                           可重建的 object 與中間產物
 │   ├── obj/
-│   └── uboot-2026.07-16m/
+│   └── uboot-2026.10-16m/
 ├── builder.conf                    共用設定
 ├── checkout.sh                     取得及更新原始碼
 ├── build-freebsd-release.sh        建立 FreeBSD base.txz 與 kernel.txz
@@ -133,8 +133,10 @@ FREEBSD_DTS=${BOARD_DIR}/dts/rk3588-nanopc-t6-lts-freebsd.dts
 
 U-Boot control DTB 使用 `board.conf` 選定的 defconfig 建置。G98 尚未
 進入 upstream 的 board 檔案放在 `boards/g98/u-boot/`；建置時會在臨時
-source clone 中套用，不會修改 `src/u-boot-2026.07`。系統不再嵌入
-vendor 2017 的 runtime DTB。
+source clone 中套用，不會修改 `src/u-boot`。系統不再嵌入
+vendor 2017 的 runtime DTB。升級 U-Boot 時沿用同一個 checkout 路徑。
+建置腳本保留原檔名，輸出版本由 `UBOOT_VERSION` 決定，
+板級 banner 標記沿用現有韌體的相容值。
 
 建置 U-Boot、ports 和 image 時請使用同一個 `BOARD=g98-v1`
 或 `BOARD=g98-v2`。U-Boot 與 FreeBSD 共用板型 DTSI，
@@ -183,7 +185,7 @@ untracked 檔案與 ignored 檔案都會直接刪除且不備份。`BOARD` 只�
 output/14.3-p16/sets/base-14.3-p16_<commit>.txz
 output/14.3-p16/sets/kernel-14.3-p16_<commit>.txz
 output/14.3-p16/ports/realtek-rge-kmod-<版本>.pkg
-output/14.3-p16/uboot-2026.07/16m/nanopc-t6-lts/
+output/14.3-p16/uboot-2026.10/16m/nanopc-t6-lts/
 ```
 
 `base.txz` 與 `kernel.txz` 由目前的 FreeBSD arm64 release build 產生。
@@ -227,7 +229,7 @@ FIRMWARE_MIB=32
 輸出：
 
 ```text
-output/14.3-p16/uboot-2026.07/16m/nanopc-t6-lts/
+output/14.3-p16/uboot-2026.10/16m/nanopc-t6-lts/
 ├── idbloader.img
 ├── u-boot.itb
 ├── uboot-control.dtb
@@ -244,7 +246,7 @@ output/14.3-p16/uboot-2026.07/16m/nanopc-t6-lts/
 └── SHA256SUMS
 ```
 
-同一份 bundle 仍會保留在 `work/nanopc-t6-lts-uboot-2026.07-16m/`。
+同一份 bundle 仍會保留在 `work/nanopc-t6-lts-uboot-2026.10-16m/`。
 `work/<board>-uboot-latest` 會指向該板型最新完成的 bundle；image builder
 改從 `output/` 下對應板型與容量的目錄讀取。相容用的 `work/uboot-latest` 仍會指向所有板型中
 最後完成的 bundle；不可用它選取其他板型的 artifact。
@@ -293,11 +295,11 @@ environment，成功後移除所有已初始化儲存裝置上的
 
 ### Device trees
 
-U-Boot FIT 內的 control DTB 直接由 U-Boot 2026.07 source 建置。
+U-Boot FIT 內的 control DTB 直接由 U-Boot 2026.10 source 建置。
 Builder 只關閉不參與目標 firmware 的 `TOOLS_MKEFICAPSULE` host tool，
 因此 FreeBSD build host 不需要額外安裝 GnuTLS headers。
 
-Board 的 `FREEBSD_DTS` 會 include U-Boot 2026.07 upstream DTS，再加入
+Board 的 `FREEBSD_DTS` 會 include U-Boot 2026.10 upstream DTS，再加入
 FreeBSD 所需的 crypto、低頻 CPU OPP、USB3-A 與固定 Type-C host 設定。
 建置結果 `freebsd-runtime.dtb` 會複製到 ESP，並由 U-Boot 交給 FreeBSD
 `loader.efi`。Type-C host 設定已直接編入 DTB，不再需要 runtime DTBO。
@@ -514,7 +516,7 @@ Image 內會安裝：
 
 - `/EFI/FreeBSD/loader.efi`
 - `FREEBSD_DTB`
-- U-Boot 2026.07 內建 boot menu
+- U-Boot 2026.10 內建 boot menu
 - `if_rge.ko`
 - `growfs_enable="YES"`
 - `boot_multicons="YES"`
@@ -538,7 +540,7 @@ sync
 
 每次變更 U-Boot、rkbin、任一 DTB 或 FreeBSD kernel 後，至少確認：
 
-1. UART 顯示 DDR、SPL 與 U-Boot 2026.07 版本 marker。
+1. UART 顯示 DDR、SPL 與 U-Boot 2026.10 版本 marker。
 2. HDMI 在 U-Boot menu 前顯示 logo。
 3. U-Boot menu 倒數為 3 秒。
 4. FreeBSD loader menu 可由 HDMI 與 UART 顯示。

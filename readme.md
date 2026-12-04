@@ -4,7 +4,7 @@
 
 Build the following for RK3588 SBCs on a FreeBSD amd64 host:
 
-- U-Boot 2026.07
+- U-Boot 2026.10
 - The `if_rge.ko` kernel module package
 - A FreeBSD arm64 SD card image
 
@@ -68,10 +68,10 @@ freebsd-rk3588-builder/
 |   |-- freebsd-src/
 |   |-- ports/
 |   |-- rkbin/
-|   `-- u-boot-2026.07/
+|   `-- u-boot/
 |-- work/                           Rebuildable objects and intermediate artifacts
 |   |-- obj/
-|   `-- uboot-2026.07-16m/
+|   `-- uboot-2026.10-16m/
 |-- builder.conf                    Shared settings
 |-- checkout.sh                     Fetch and update source repositories
 |-- build-freebsd-release.sh        Build FreeBSD base.txz and kernel.txz
@@ -139,7 +139,10 @@ FREEBSD_DTS=${BOARD_DIR}/dts/rk3588-nanopc-t6-lts-freebsd.dts
 The U-Boot control DTB is built from the defconfig selected by `board.conf`.
 G98 keeps its not-yet-upstream board files under `boards/g98/u-boot/`; the
 build uses a temporary source clone to apply them without modifying
-`src/u-boot-2026.07`. The vendor 2017 runtime DTB is no longer embedded.
+`src/u-boot`. The vendor 2017 runtime DTB is no longer embedded.
+The checkout path stays the same across U-Boot releases. The build script
+keeps its existing filename, and `UBOOT_VERSION` sets the output version.
+The board banner markers remain compatible with existing firmware.
 
 Use the same `BOARD=g98-v1` or `BOARD=g98-v2` for U-Boot, ports,
 and image builds. U-Boot and FreeBSD share the variant DTSI that selects
@@ -190,7 +193,7 @@ A complete image requires:
 output/14.3-p16/sets/base-14.3-p16_<commit>.txz
 output/14.3-p16/sets/kernel-14.3-p16_<commit>.txz
 output/14.3-p16/ports/realtek-rge-kmod-<version>.pkg
-output/14.3-p16/uboot-2026.07/16m/nanopc-t6-lts/
+output/14.3-p16/uboot-2026.10/16m/nanopc-t6-lts/
 ```
 
 `base.txz` and `kernel.txz` come from the current FreeBSD arm64 release build.
@@ -236,7 +239,7 @@ FIRMWARE_MIB=32
 Output:
 
 ```text
-output/14.3-p16/uboot-2026.07/16m/nanopc-t6-lts/
+output/14.3-p16/uboot-2026.10/16m/nanopc-t6-lts/
 |-- idbloader.img
 |-- u-boot.itb
 |-- uboot-control.dtb
@@ -253,7 +256,7 @@ output/14.3-p16/uboot-2026.07/16m/nanopc-t6-lts/
 `-- SHA256SUMS
 ```
 
-The same bundle remains under `work/nanopc-t6-lts-uboot-2026.07-16m/`.
+The same bundle remains under `work/nanopc-t6-lts-uboot-2026.10-16m/`.
 `work/<board>-uboot-latest` points to that board's most recently completed
 bundle. The image builder instead reads the published board/capacity directory
 under `output/`. The compatibility link
@@ -309,12 +312,12 @@ leaves every request in place.
 
 ### Device Trees
 
-The control DTB in the U-Boot FIT is built directly from the U-Boot 2026.07
+The control DTB in the U-Boot FIT is built directly from the U-Boot 2026.10
 source. The builder only disables the `TOOLS_MKEFICAPSULE` host tool, which is
 not part of the target firmware, so the FreeBSD build host does not require
 additional GnuTLS headers.
 
-The board `FREEBSD_DTS` includes the upstream U-Boot 2026.07 DTS and adds the
+The board `FREEBSD_DTS` includes the upstream U-Boot 2026.10 DTS and adds the
 crypto node, low-frequency CPU OPPs, USB3-A configuration, and fixed Type-C
 host mode required by FreeBSD. The resulting `freebsd-runtime.dtb` is copied
 to the ESP and passed to FreeBSD `loader.efi` by U-Boot. Type-C host mode is
@@ -542,7 +545,7 @@ The image installs:
 
 - `/EFI/FreeBSD/loader.efi`
 - `FREEBSD_DTB`
-- The built-in U-Boot 2026.07 boot menu
+- The built-in U-Boot 2026.10 boot menu
 - `if_rge.ko`
 - `growfs_enable="YES"`
 - `boot_multicons="YES"`
@@ -567,7 +570,7 @@ sync
 
 After changing U-Boot, rkbin, any DTB, or the FreeBSD kernel, verify at least:
 
-1. UART shows the DDR, SPL, and U-Boot 2026.07 version markers.
+1. UART shows the DDR, SPL, and U-Boot 2026.10 version markers.
 2. HDMI displays the logo before the U-Boot menu.
 3. The U-Boot menu countdown is three seconds.
 4. The FreeBSD loader menu is visible on both HDMI and UART.

@@ -28,6 +28,8 @@ check_board()
 		test "${FREEBSD_KERNCONF}" = "${EXPECTED_KERNCONF}"
 		test -n "${FREEBSD_OBJ_VERSION}"
 		test -n "${FREEBSD_SRC_COMMIT}"
+		test "${UBOOT_VERSION}" = 2026.10
+		test "${UBOOT_SRC_DIR}" = "${SRC_ROOT}/u-boot"
 		test "${VERSION_OUTPUT_ROOT}" = "${OUTPUT_ROOT}/${FREEBSD_OBJ_VERSION}"
 		test "${UBOOT_OUTPUT_DIR}" = "${VERSION_OUTPUT_ROOT}/uboot-${UBOOT_VERSION}/${FIRMWARE_MIB}m/${BOARD}"
 		if [ -n "${EXPECTED_COMPAT}" ]; then
